@@ -476,7 +476,10 @@ namespace MyApi.Modules.Payments.Services
             if (entityType == "sale")
             {
                 var s = await _context.Sales.FirstOrDefaultAsync(x => x.Id.ToString() == entityId && !x.IsDeleted);
-                return (s?.TotalAmount ?? 0m, s?.Currency);
+                // GrandTotal is what the customer owes (subtotal − discount + tax + stamp).
+                // TotalAmount is only the pre-tax subtotal, so the overpay guard and the
+                // payment summary must use GrandTotal (fall back when it is 0/unset).
+                return (s == null ? 0m : (s.GrandTotal > 0m ? s.GrandTotal : s.TotalAmount), s?.Currency);
             }
             if (entityType == "invoice")
             {
@@ -484,7 +487,7 @@ namespace MyApi.Modules.Payments.Services
                 return (i?.GrandTotal ?? 0m, i?.Currency);
             }
             var o = await _context.Offers.FirstOrDefaultAsync(x => x.Id.ToString() == entityId && !x.IsDeleted);
-            return (o?.TotalAmount ?? 0m, o?.Currency);
+            return (o == null ? 0m : (o.GrandTotal > 0m ? o.GrandTotal : o.TotalAmount), o?.Currency);
         }
 
         // ── Payment Plans ─────────────────────────────
@@ -648,7 +651,8 @@ namespace MyApi.Modules.Payments.Services
             if (entityType == "sale")
             {
                 var sale = await _context.Sales.FirstOrDefaultAsync(s => s.Id.ToString() == entityId && !s.IsDeleted);
-                return sale?.TotalAmount ?? 0;
+                // Use GrandTotal (amount owed), not the pre-tax TotalAmount subtotal.
+                return sale == null ? 0m : (sale.GrandTotal > 0m ? sale.GrandTotal : sale.TotalAmount);
             }
             else if (entityType == "invoice")
             {
@@ -658,7 +662,7 @@ namespace MyApi.Modules.Payments.Services
             else
             {
                 var offer = await _context.Offers.FirstOrDefaultAsync(o => o.Id.ToString() == entityId && !o.IsDeleted);
-                return offer?.TotalAmount ?? 0;
+                return offer == null ? 0m : (offer.GrandTotal > 0m ? offer.GrandTotal : offer.TotalAmount);
             }
         }
 

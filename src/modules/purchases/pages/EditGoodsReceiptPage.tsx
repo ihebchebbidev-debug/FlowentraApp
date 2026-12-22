@@ -112,9 +112,12 @@ export default function EditGoodsReceiptPage() {
   }, [po, rows]);
 
   const updateRow = (idx: number, field: keyof EditRow, value: any) => {
+    // Coerce non-finite numeric input (e.g. a cleared field → NaN) to 0 so a
+    // receipt line can never be saved with NaN/null received/rejected quantities.
+    const safeValue = (typeof value === 'number' && !Number.isFinite(value)) ? 0 : value;
     setRows(prev => {
       const next = [...prev];
-      (next[idx] as any)[field] = value;
+      (next[idx] as any)[field] = safeValue;
       return next;
     });
   };

@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { Offer, OfferFilters, OfferStats } from '../types';
 import { OffersService } from '../services/offers.service';
@@ -23,19 +23,24 @@ export function useOffers() {
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState<OfferFilters>({});
 
+  const latestFetchId = useRef(0);
   const fetchOffers = async () => {
+    const myFetchId = ++latestFetchId.current;
     try {
       setLoading(true);
       const [offersData, statsData] = await Promise.all([
         OffersService.getOffers(filters),
         OffersService.getOfferStats()
       ]);
+      // Ignore a stale response if a newer fetch (e.g. a changed filter) started meanwhile.
+      if (myFetchId !== latestFetchId.current) return;
       setOffers(offersData);
       setStats(statsData);
     } catch (error) {
+      if (myFetchId !== latestFetchId.current) return;
       toast.error('Failed to fetch offers');
     } finally {
-      setLoading(false);
+      if (myFetchId === latestFetchId.current) setLoading(false);
     }
   };
 

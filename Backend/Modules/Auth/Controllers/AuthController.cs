@@ -666,6 +666,16 @@ namespace MyApi.Modules.Auth.Controllers
                     });
                 }
 
+                // Authorization: only the account owner (self) or a MainAdminUser may
+                // update a user record. Without this, any authenticated user could edit
+                // another account (e.g. disable the owner's 2FA) via a guessed id.
+                var isSelf = User.FindFirst("UserId")?.Value == userId;
+                var isMainAdmin = string.Equals(User.FindFirst("UserType")?.Value, "MainAdminUser", StringComparison.OrdinalIgnoreCase);
+                if (!isSelf && !isMainAdmin)
+                {
+                    return Forbid();
+                }
+
                 var response = await _authService.UpdateUserAsync(userIdInt, updateRequest);
 
                 if (!response.Success)
@@ -699,6 +709,14 @@ namespace MyApi.Modules.Auth.Controllers
                 if (!int.TryParse(userId, out var userIdInt))
                 {
                     return BadRequest(new AuthResponseDto { Success = false, Message = "Invalid user ID format" });
+                }
+
+                // Only the owner (self) or a MainAdminUser may change a user's picture.
+                var isSelf = User.FindFirst("UserId")?.Value == userId;
+                var isMainAdmin = string.Equals(User.FindFirst("UserType")?.Value, "MainAdminUser", StringComparison.OrdinalIgnoreCase);
+                if (!isSelf && !isMainAdmin)
+                {
+                    return Forbid();
                 }
 
                 var response = await _authService.UpdateProfilePictureAsync(userIdInt, request.ProfilePictureUrl);

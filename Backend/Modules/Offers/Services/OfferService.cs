@@ -1168,6 +1168,13 @@ namespace MyApi.Modules.Offers.Services
                 DiscountType = itemDto.DiscountType,
                 InstallationId = itemDto.InstallationId,
                 InstallationName = itemDto.InstallationName,
+                // Persist the line total at insert time (mirrors CreateOfferAsync).
+                // Otherwise it defaults to 0 until the UI PATCHes the offer.
+                LineTotal = Math.Max(0, Math.Round(
+                    (itemDto.Quantity * itemDto.UnitPrice)
+                    - (string.Equals(itemDto.DiscountType, "fixed", StringComparison.OrdinalIgnoreCase)
+                        ? itemDto.Discount
+                        : (itemDto.Quantity * itemDto.UnitPrice) * itemDto.Discount / 100m), 2)),
                 DisplayOrder = itemDto.DisplayOrder ?? (nextOrder + 1)
             };
 
@@ -1247,6 +1254,13 @@ namespace MyApi.Modules.Offers.Services
             item.DiscountType = itemDto.DiscountType;
             item.InstallationId = itemDto.InstallationId;
             item.InstallationName = itemDto.InstallationName;
+            // Recompute the line total so qty/price/discount edits are reflected
+            // (mirrors CreateOfferAsync); otherwise the stale value would persist.
+            item.LineTotal = Math.Max(0, Math.Round(
+                (item.Quantity * item.UnitPrice)
+                - (string.Equals(item.DiscountType, "fixed", StringComparison.OrdinalIgnoreCase)
+                    ? (item.Discount ?? 0m)
+                    : (item.Quantity * item.UnitPrice) * (item.Discount ?? 0m) / 100m), 2));
 
             await _context.SaveChangesAsync();
 

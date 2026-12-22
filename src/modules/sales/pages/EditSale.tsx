@@ -144,6 +144,9 @@ export function EditSale() {
     tax: formData.taxes,
     taxType: formData.taxType,
     shippingCost: formData.shippingCost,
+    // Include the fiscal stamp so editing a sale doesn't silently drop it from
+    // the saved total (AddSale already passes this).
+    fiscalStamp: formData.fiscalStamp,
   });
   const discountAmount = editTotals.discountAmount;
   const taxAmount = editTotals.taxAmount;

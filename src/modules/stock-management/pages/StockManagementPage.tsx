@@ -127,7 +127,7 @@ export default function StockManagementPage() {
       
       const totalUsage = txs.reduce((sum, tx) => sum + tx.quantity, 0);
       const daySpan = txs.length > 1 
-        ? Math.max(1, Math.ceil((new Date(txs[0].createdAt).getTime() - new Date(txs[txs.length - 1].createdAt).getTime()) / (1000 * 60 * 60 * 24)))
+        ? Math.max(1, Math.ceil(Math.abs(new Date(txs[0].createdAt).getTime() - new Date(txs[txs.length - 1].createdAt).getTime()) / (1000 * 60 * 60 * 24)))
         : 30;
       return totalUsage / daySpan;
     };

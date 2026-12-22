@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Calendar as BigCalendar, Views, View, dayjsLocalizer } from "react-big-calendar";
 import dayjs from "dayjs";
 import "dayjs/locale/fr";
-import { add, startOfToday, startOfWeek, endOfWeek, startOfMonth, endOfMonth, format, isWithinInterval } from "date-fns";
+import { add, startOfToday, startOfWeek, endOfWeek, startOfMonth, endOfMonth, endOfDay, format, isWithinInterval } from "date-fns";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -188,7 +188,13 @@ export function CalendarPage() {
         return { from: startOfMonth(next), to: endOfMonth(next) };
       }
       case 'custom':
-        if (customDateFrom && customDateTo) return { from: customDateFrom, to: endOfMonth(customDateTo) < customDateTo ? customDateTo : customDateTo };
+        if (customDateFrom && customDateTo) {
+          // Ensure start <= end (isWithinInterval throws on a reversed range) and
+          // include the whole final day, not just its 00:00 instant.
+          const lo = customDateFrom <= customDateTo ? customDateFrom : customDateTo;
+          const hi = customDateFrom <= customDateTo ? customDateTo : customDateFrom;
+          return { from: lo, to: endOfDay(hi) };
+        }
         if (customDateFrom) return { from: customDateFrom, to: add(customDateFrom, { years: 1 }) };
         return null;
       default: return null; // 'all' — no date filter

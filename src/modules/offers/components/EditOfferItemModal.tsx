@@ -78,8 +78,8 @@ export function EditOfferItemModal({ open, onOpenChange, item, onUpdateItem, cur
         ...sel,
         quantity: quantity,
         unitPrice: unitPrice,
-        totalPrice: sel.quantity * unitPrice - (discountType === 'percentage' 
-          ? sel.quantity * unitPrice * (discount / 100)
+        totalPrice: quantity * unitPrice - (discountType === 'percentage'
+          ? quantity * unitPrice * (discount / 100)
           : discount),
         discount: discount > 0 ? discount : undefined,
         discountType: discount > 0 ? discountType : undefined,

@@ -51,9 +51,12 @@ function PriceEvolutionContent() {
 
   useEffect(() => {
     if (!articleId) { setSuppliers([]); setHistoryBySupplier({}); return; }
+    // Guard against a slow earlier article's response overwriting a newer one.
+    let cancelled = false;
     setChartLoading(true);
     articleSupplierService.getByArticle(articleId)
       .then(async (rows) => {
+        if (cancelled) return;
         setSuppliers(rows || []);
         if (!rows || rows.length === 0) { setHistoryBySupplier({}); return; }
         const entries = await Promise.all(rows.map(async (r) => {
@@ -64,12 +67,14 @@ function PriceEvolutionContent() {
             return [String(r.id), [] as ArticleSupplierPriceHistory[]] as const;
           }
         }));
+        if (cancelled) return;
         const map: Record<string, ArticleSupplierPriceHistory[]> = {};
         for (const [k, v] of entries) map[k] = v;
         setHistoryBySupplier(map);
       })
-      .catch((e: any) => setError(e?.message || 'Failed to load suppliers'))
-      .finally(() => setChartLoading(false));
+      .catch((e: any) => { if (!cancelled) setError(e?.message || 'Failed to load suppliers'); })
+      .finally(() => { if (!cancelled) setChartLoading(false); });
+    return () => { cancelled = true; };
   }, [articleId]);
 
   const series = useMemo<SeriesPoint[]>(() => {

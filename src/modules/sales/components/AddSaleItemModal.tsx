@@ -45,7 +45,9 @@ export function AddSaleItemModal({ isOpen, onClose, onAddItem, existingItems }: 
   const handleAddItem = () => {
     if (!selectedItem) return;
 
-    const unitPrice = customPrice || priceOf(selectedItem);
+    // Use ?? so a deliberate unit price of 0 (a free line) is kept instead of
+    // falling back to the catalog price.
+    const unitPrice = customPrice ?? priceOf(selectedItem);
     const totalPrice = unitPrice * quantity;
 
     const newItem: SaleItem = {

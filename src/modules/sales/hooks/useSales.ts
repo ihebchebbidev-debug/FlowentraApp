@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { Sale, SaleFilters, SaleStats } from '../types';
 import { SalesService } from '../services/sales.service';
@@ -29,20 +29,25 @@ export function useSales() {
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState<SaleFilters>({});
 
+  const latestFetchId = useRef(0);
   const fetchSales = async () => {
+    const myFetchId = ++latestFetchId.current;
     try {
       setLoading(true);
       const [salesData, statsData] = await Promise.all([
         SalesService.getSales(filters),
         SalesService.getSaleStats()
       ]);
+      // Ignore a stale response if a newer fetch (e.g. a changed filter) started meanwhile.
+      if (myFetchId !== latestFetchId.current) return;
       setSales(salesData);
       setStats(statsData);
     } catch (error) {
+      if (myFetchId !== latestFetchId.current) return;
       console.error('Failed to fetch sales:', error);
       toast.error('Failed to fetch sales');
     } finally {
-      setLoading(false);
+      if (myFetchId === latestFetchId.current) setLoading(false);
     }
   };
 
