@@ -78,7 +78,12 @@ public class OasIntegrationDeliveryHostedService : BackgroundService
                 try
                 {
                     using var content = new StringContent(row.Payload, System.Text.Encoding.UTF8, "application/json");
-                    if (!string.IsNullOrEmpty(endpoint.Secret)) content.Headers.Add("X-Oas-Signature", endpoint.Secret);
+                    // Send an HMAC-SHA256 of the body (hex, "sha256=" prefixed) rather
+                    // than the raw secret: the receiver re-computes it with its own copy
+                    // of the secret to authenticate the message, so the secret itself is
+                    // never transmitted and cannot be captured in transit or logs.
+                    if (!string.IsNullOrEmpty(endpoint.Secret))
+                        content.Headers.Add("X-Oas-Signature", ComputeHmacSignature(endpoint.Secret, row.Payload));
                     var response = await client.PostAsync(endpoint.Url, content, ct);
                     row.Attempts++;
                     if (response.IsSuccessStatusCode)
@@ -128,5 +133,17 @@ public class OasIntegrationDeliveryHostedService : BackgroundService
         {
             _logger.LogError(ex, "🏭 OAS-INTEGRATION-DELIVERY: failed for tenant '{Slug}'", oasSlug);
         }
+    }
+
+    /// <summary>
+    /// HMAC-SHA256 of the UTF-8 payload keyed by the endpoint secret, returned as
+    /// a lowercase hex digest prefixed with "sha256=" (the de-facto webhook
+    /// signature convention receivers expect).
+    /// </summary>
+    private static string ComputeHmacSignature(string secret, string payload)
+    {
+        using var hmac = new System.Security.Cryptography.HMACSHA256(System.Text.Encoding.UTF8.GetBytes(secret));
+        var hash = hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes(payload));
+        return "sha256=" + Convert.ToHexString(hash).ToLowerInvariant();
     }
 }

@@ -120,6 +120,7 @@ export interface UpdateSaleRequest {
   discount?: number;
   discountType?: 'percentage' | 'fixed';
   fiscalStamp?: number;
+  notes?: string;
   actualCloseDate?: string;
   lostReason?: string;
   serviceOrderConfig?: ServiceOrderConfig;

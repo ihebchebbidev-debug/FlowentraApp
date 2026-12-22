@@ -56,7 +56,10 @@ namespace MyApi.Modules.Calendar.Services
                 // .Include(e => e.EventTypeNavigation)
                 // .Include(e => e.EventAttendees)
                 // .Include(e => e.EventReminders)
-                .Where(e => e.Start >= start && e.Start <= end)
+                // Interval overlap: include events that span into the window (start before it
+                // but end inside it), not only those whose Start falls in [start,end]. Half-open
+                // on the end so an event starting exactly at the exclusive window end is excluded.
+                .Where(e => e.Start < end && e.End > start)
                 .OrderBy(e => e.Start)
                 .ToListAsync();
 

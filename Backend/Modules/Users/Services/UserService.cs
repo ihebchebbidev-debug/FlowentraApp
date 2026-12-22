@@ -416,6 +416,7 @@ namespace MyApi.Modules.Users.Services
                 var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
                 user.OtpCode = otpCode;
                 user.OtpExpiresAt = DateTime.UtcNow.AddMinutes(5);
+                user.OtpAttempts = 0;
                 user.ModifiedDate = DateTime.UtcNow;
                 user.ModifyUser = "system";
 
@@ -482,6 +483,15 @@ namespace MyApi.Modules.Users.Services
                 // Verify OTP matches
                 if (user.OtpCode != otpCode)
                 {
+                    user.OtpAttempts += 1;
+                    if (user.OtpAttempts >= 5)
+                    {
+                        // Too many wrong guesses: invalidate the code to prevent brute force.
+                        user.OtpCode = null;
+                        user.OtpExpiresAt = null;
+                        user.OtpAttempts = 0;
+                    }
+                    await _context.SaveChangesAsync();
                     _logger.LogWarning($"[USER_VERIFY_OTP] Invalid OTP for user: {email}");
                     return (false, "Invalid OTP code", null);
                 }
@@ -492,6 +502,7 @@ namespace MyApi.Modules.Users.Services
                 user.PasswordResetTokenExpiresAt = DateTime.UtcNow.AddHours(1);
                 user.OtpCode = null; // Clear OTP after verification
                 user.OtpExpiresAt = null;
+                user.OtpAttempts = 0;
                 user.ModifiedDate = DateTime.UtcNow;
                 user.ModifyUser = "system";
 

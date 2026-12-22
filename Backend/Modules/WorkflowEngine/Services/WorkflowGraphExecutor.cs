@@ -510,7 +510,17 @@ namespace MyApi.Modules.WorkflowEngine.Services
             {
                 var exec = await _db.WorkflowExecutions.FirstOrDefaultAsync(e => e.Id == executionId);
                 if (exec == null) return;
-                exec.Context = JsonSerializer.Serialize(context.Variables);
+                // B4: persist NodeOutputs alongside Variables under a reserved key.
+                // Previously only Variables were saved, so an execution that paused
+                // (approval/delay) and later resumed lost every node output produced
+                // before the pause — any downstream {{nodeId.field}} reference then
+                // resolved to nothing. Flat-dictionary readers of Context ignore the
+                // extra key; ResumeAfterNodeAsync lifts it back into NodeOutputs.
+                var blob = new Dictionary<string, object?>(context.Variables)
+                {
+                    ["__nodeOutputs"] = context.NodeOutputs
+                };
+                exec.Context = JsonSerializer.Serialize(blob);
                 await _db.SaveChangesAsync();
             }
             catch (Exception ex)
@@ -537,6 +547,24 @@ namespace MyApi.Modules.WorkflowEngine.Services
                     FinalStatus = "failed",
                     Error = $"Workflow {workflowId} not found"
                 };
+            }
+
+            // B4: restore NodeOutputs that PersistContextAsync stashed alongside
+            // Variables, so nodes after the pause can resolve {{nodeId.field}}
+            // references to outputs produced before the execution paused.
+            if (context.Variables.TryGetValue("__nodeOutputs", out var rawOutputs) && rawOutputs != null)
+            {
+                try
+                {
+                    var restored = rawOutputs is JsonElement je
+                        ? JsonSerializer.Deserialize<Dictionary<string, object?>>(je.GetRawText())
+                        : null;
+                    if (restored != null)
+                        foreach (var kv in restored)
+                            context.NodeOutputs[kv.Key] = kv.Value;
+                }
+                catch { /* best-effort — a malformed blob must not block the resume */ }
+                context.Variables.Remove("__nodeOutputs");
             }
 
             var edges = ParseEdges(workflow.Edges);

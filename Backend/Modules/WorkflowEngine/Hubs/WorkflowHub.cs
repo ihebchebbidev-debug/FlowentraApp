@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
 namespace MyApi.Modules.WorkflowEngine.Hubs
@@ -5,7 +6,11 @@ namespace MyApi.Modules.WorkflowEngine.Hubs
     /// <summary>
     /// SignalR hub for real-time workflow execution updates.
     /// Clients can join specific workflow groups to receive targeted notifications.
+    /// B1: requires authentication — the token arrives as ?access_token= on the
+    /// hub URL (wired via JwtBearerEvents.OnMessageReceived in Program.cs), so an
+    /// anonymous client can no longer subscribe to workflow execution events.
     /// </summary>
+    [Authorize]
     public class WorkflowHub : Hub
     {
         private readonly ILogger<WorkflowHub> _logger;

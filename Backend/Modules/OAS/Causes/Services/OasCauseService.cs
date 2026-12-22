@@ -171,12 +171,14 @@ public class OasCauseService : IOasCauseService
     {
         // Derived from oas_declarations.scrap_cause_id + oas_events.cause_id
         // (spec §6.1 "Usage des causes" — never incremented client-side).
-        return await _db.Database.SqlQueryRaw<OasCauseUsageDto>(
-            """
+        // Raw SQL bypasses EF's tenant query filter, so both source tables are
+        // filtered by tenant_id here or usage would aggregate across tenants.
+        return await _db.Database.SqlQuery<OasCauseUsageDto>(
+            $"""
             select cause_id as "CauseId", count(*)::int as "Count" from (
-              select scrap_cause_id as cause_id from oas_declarations where scrap_cause_id is not null
+              select scrap_cause_id as cause_id from oas_declarations where scrap_cause_id is not null and tenant_id = {tenantId}
               union all
-              select cause_id from oas_events where cause_id is not null
+              select cause_id from oas_events where cause_id is not null and tenant_id = {tenantId}
             ) u
             group by cause_id
             """).ToListAsync();

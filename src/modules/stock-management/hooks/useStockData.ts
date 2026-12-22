@@ -19,7 +19,10 @@ const getStockPercentage = (stock: number, minStock: number, maxStock?: number):
 };
 
 export function useStockData(filter: StockFilter) {
-  const { articles, isLoading } = useArticles();
+  // Request a large page so the stock view reflects the whole catalogue —
+  // the default call used the server's small default page size, so shops with
+  // more than one page of articles saw a truncated (and wrong) stock list/stats.
+  const { articles, isLoading } = useArticles({ limit: 1000 });
   const { articleCategories, locations } = useLookups();
 
   // Helper to resolve category name
@@ -78,9 +81,10 @@ export function useStockData(filter: StockFilter) {
       // Status filter
       const matchesStatus = filter.status === 'all' || material.status === filter.status;
 
-      // Location filter
-      const matchesLocation = filter.location === 'all' || 
-        material.location === locations.find(l => l.id === filter.location)?.name;
+      // Location filter — compare ids as strings; a numeric id from the API
+      // never === a string filter value, so the filter silently matched nothing.
+      const matchesLocation = filter.location === 'all' ||
+        material.location === locations.find(l => String(l.id) === String(filter.location))?.name;
 
       return matchesSearch && matchesStatus && matchesLocation;
     });

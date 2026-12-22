@@ -543,6 +543,13 @@ namespace MyApi.Modules.Offers.Services
 
                         await _context.SaveChangesAsync();
 
+                        // Recompute the linked sale's header money (GrandTotal/Tax/Discount) from
+                        // its freshly-synced lines, so the payable amount reflects the edited offer
+                        // instead of stale conversion-time totals (previously only TotalAmount was copied).
+                        var syncedSaleItems = await _context.SaleItems.Where(si => si.SaleId == sale.Id).ToListAsync();
+                        MyApi.Modules.Sales.Services.SaleTotalsCalculator.Apply(sale, syncedSaleItems);
+                        await _context.SaveChangesAsync();
+
                         // Carry planned time/expenses + item checklists from offer items to the rebuilt sale items (Stage 2).
                         if ((_plannedEntries != null || _formDocumentService != null) && offerItems.Any())
                         {

@@ -2284,16 +2284,20 @@ namespace MyApi.Modules.Dispatches.Services
             if (dto.Description != null) te.Description = dto.Description;
             if (dto.Billable.HasValue) te.Billable = dto.Billable.Value;
             
-            // Recalculate duration if times changed
+            // Recalculate duration if times changed (clamp negatives, mirroring AddTimeEntryAsync).
             if (te.EndTime.HasValue)
             {
-                te.Duration = (decimal)(te.EndTime.Value - te.StartTime).TotalMinutes;
+                var mins = (decimal)(te.EndTime.Value - te.StartTime).TotalMinutes;
+                te.Duration = mins < 0 ? 0 : mins;
             }
 
             await _db.SaveChangesAsync();
 
-            return new TimeEntryDto 
-            { 
+            // Keep the job plan-vs-actual roll-up current (Add/Delete already do this).
+            await RecalculateServiceOrderJobRollupAsync(te.ServiceOrderJobId);
+
+            return new TimeEntryDto
+            {
                 Id = te.Id,
                 DispatchId = te.DispatchId,
                 ServiceOrderJobId = te.ServiceOrderJobId,
@@ -2445,8 +2449,11 @@ namespace MyApi.Modules.Dispatches.Services
 
             await _db.SaveChangesAsync();
 
-            return new ExpenseDto 
-            { 
+            // Keep the job plan-vs-actual roll-up current (Add/Delete already do this).
+            await RecalculateServiceOrderJobRollupAsync(exp.ServiceOrderJobId);
+
+            return new ExpenseDto
+            {
                 Id = exp.Id,
                 DispatchId = exp.DispatchId,
                 ServiceOrderJobId = exp.ServiceOrderJobId,
@@ -2488,12 +2495,9 @@ namespace MyApi.Modules.Dispatches.Services
                     articleId = aid;
             }
             
-            // If no valid article, try to find any article
-            if (articleId == null)
-            {
-                var anyArticle = await _db.Articles.FirstOrDefaultAsync();
-                articleId = anyArticle?.Id;
-            }
+            // Free-text materials (no valid ArticleId) stay inventory-free. Do NOT fall
+            // back to "any article" — that silently deducted stock from an unrelated SKU
+            // and broke the documented free-text behaviour below.
 
             // Determine unit from article or DTO
             var unitValue = dto.Unit ?? "piece";

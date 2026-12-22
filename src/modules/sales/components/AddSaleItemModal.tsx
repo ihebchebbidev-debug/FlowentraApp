@@ -28,7 +28,9 @@ export function AddSaleItemModal({ isOpen, onClose, onAddItem, existingItems }: 
   const [customPrice, setCustomPrice] = useState<number | null>(null);
 
   // Real, tenant-scoped catalog (articles + services share the unified endpoint).
-  const { articles: allArticles, isLoading } = useArticles();
+  // Request a large page so the picker isn't limited to the server's default
+  // first page — otherwise shops with many articles can't find most of them.
+  const { articles: allArticles, isLoading } = useArticles({ limit: 1000 });
   const priceOf = (item: any) => item?.sellPrice ?? item?.basePrice ?? 0;
 
   const term = searchTerm.toLowerCase();
@@ -234,15 +236,15 @@ export function AddSaleItemModal({ isOpen, onClose, onAddItem, existingItems }: 
                       id="unitPrice"
                       type="number"
                       step="0.01"
-                      value={customPrice || ''}
+                      value={customPrice ?? ''}
                       onChange={(e) => setCustomPrice(parseFloat(e.target.value) || 0)}
-                      placeholder={selectedType === 'article' ? selectedItem.sellPrice.toString() : selectedItem.basePrice.toString()}
+                      placeholder={priceOf(selectedItem).toString()}
                     />
                   </div>
                   <div className="space-y-2">
                     <Label>{t('addItemModal.totalPrice')}</Label>
                     <div className="h-10 px-3 py-2 border rounded-md bg-muted flex items-center">
-                      ${((customPrice || (selectedType === 'article' ? selectedItem.sellPrice : selectedItem.basePrice)) * quantity).toFixed(2)}
+                      ${((customPrice ?? priceOf(selectedItem)) * quantity).toFixed(2)}
                     </div>
                   </div>
                 </div>

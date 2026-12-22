@@ -80,6 +80,9 @@ namespace MyApi.Modules.Auth.Models
 
         public DateTime? OtpExpiresAt { get; set; }
 
+        /// <summary>Failed password-reset OTP attempts for the current code; the code is invalidated past a max to prevent brute force.</summary>
+        public int OtpAttempts { get; set; }
+
         [MaxLength(500)]
         public string? PasswordResetToken { get; set; }
 

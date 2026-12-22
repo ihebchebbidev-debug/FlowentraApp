@@ -596,6 +596,9 @@ namespace MyApi.Modules.Sales.Services
             if (updateDto.LostReason != null) sale.LostReason = updateDto.LostReason;
             if (updateDto.MaterialsFulfillment != null) sale.MaterialsFulfillment = updateDto.MaterialsFulfillment;
             if (updateDto.ServiceOrdersStatus != null) sale.ServiceOrdersStatus = updateDto.ServiceOrdersStatus;
+            // Notes stay editable even after the sale is finalized — they are a
+            // free-text annotation and do not affect pricing or stock.
+            if (updateDto.Notes != null) sale.Notes = updateDto.Notes;
             if (updateDto.Tags != null) sale.Tags = updateDto.Tags;
 
             // Auto-set ActualCloseDate when closing, clear when reopening
@@ -922,6 +925,7 @@ namespace MyApi.Modules.Sales.Services
             // Adding scope to an already-invoiced sale would make the invoice
             // under-charge without anyone noticing.
             await GuardSaleNotInvoicedAsync(saleId, "add an item");
+            await GuardSaleNotFinalizedAsync(saleId, "add an item");
 
             var nextOrder = await _context.SaleItems
                 .Where(si => si.SaleId == saleId)
@@ -980,6 +984,7 @@ namespace MyApi.Modules.Sales.Services
             // Changing a line after it has been invoiced would silently desync the
             // invoice (invoice lines are value copies taken at generation time).
             await GuardSaleNotInvoicedAsync(saleId, "edit this item");
+            await GuardSaleNotFinalizedAsync(saleId, "edit this item");
 
             var item = await _context.SaleItems
                 .FirstOrDefaultAsync(i => i.Id == itemId && i.SaleId == saleId);
@@ -1034,6 +1039,7 @@ namespace MyApi.Modules.Sales.Services
             // Removing a line after invoicing would leave the invoice charging for
             // something the order no longer contains.
             await GuardSaleNotInvoicedAsync(saleId, "remove this item");
+            await GuardSaleNotFinalizedAsync(saleId, "remove this item");
 
             var item = await _context.SaleItems
                 .FirstOrDefaultAsync(i => i.Id == itemId && i.SaleId == saleId);
@@ -1212,6 +1218,19 @@ namespace MyApi.Modules.Sales.Services
             return await _context.Set<MyApi.Modules.Invoices.Models.Invoice>()
                 .Where(i => !i.IsDeleted && i.SaleId == saleId && i.Status != "void")
                 .ToListAsync();
+        }
+
+        private async Task GuardSaleNotFinalizedAsync(int saleId, string action)
+        {
+            // Once a sale is finalized (closed/won/completed/cancelled/lost) its lines are
+            // locked, mirroring the financial-field lock in UpdateSaleAsync. Editing lines
+            // after close would move the payable GrandTotal and desync stock (deduction only
+            // happens on the close transition, so added/removed lines are never reflected).
+            var status = await _context.Sales.Where(s => s.Id == saleId).Select(s => s.Status).FirstOrDefaultAsync();
+            var finalized = new[] { "closed", "won", "completed", "cancelled", "lost" };
+            if (!string.IsNullOrEmpty(status) && finalized.Contains(status.ToLowerInvariant()))
+                throw new InvalidOperationException(
+                    $"Cannot {action}: this sale is finalized ({status}). Reopen the sale first (change its status).");
         }
 
         private async Task GuardSaleNotInvoicedAsync(int saleId, string action)

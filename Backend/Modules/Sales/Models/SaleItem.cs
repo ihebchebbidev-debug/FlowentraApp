@@ -34,7 +34,9 @@ namespace MyApi.Modules.Sales.Models
         [Column("UnitPrice", TypeName = "decimal(18,2)")]
         public decimal UnitPrice { get; set; } = 0;
 
-        [Column("Discount", TypeName = "decimal(5,2)")]
+        // decimal(18,2): Discount may be a fixed amount (DiscountType "fixed"),
+        // so it must hold full line-value money, not a sub-1000 percentage.
+        [Column("Discount", TypeName = "decimal(18,2)")]
         public decimal? Discount { get; set; }
 
         [Required]

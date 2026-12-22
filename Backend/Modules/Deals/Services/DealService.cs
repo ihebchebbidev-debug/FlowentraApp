@@ -172,7 +172,7 @@ namespace MyApi.Modules.Deals.Services
         {
             if (value < 0)
                 throw new InvalidOperationException("INVALID_VALUE: Estimated value cannot be negative.");
-            return Math.Round(value, 2);
+            return Round2(value);
         }
 
 
@@ -521,7 +521,7 @@ namespace MyApi.Modules.Deals.Services
                 deal.Items = dto.Items.Select((it, idx) => BuildItem(it, idx)).ToList();
                 // An explicit item set drives the value; an empty set means 0 (no stale total).
                 deal.EstimatedValue = deal.Items.Any()
-                    ? Math.Round(deal.Items.Sum(i => i.LineTotal), 2)
+                    ? Round2(deal.Items.Sum(i => i.LineTotal))
                     : (dto.EstimatedValue ?? 0m);
             }
 
@@ -898,10 +898,10 @@ namespace MyApi.Modules.Deals.Services
                                 : gross * i.Discount / 100m;
                             return Math.Max(0, gross - off);
                         });
-                        subtotal = Math.Round(subtotal, 2);
+                        subtotal = Round2(subtotal);
                         offerEntity.TotalAmount = subtotal;
                         offerEntity.TaxAmount = 0;
-                        offerEntity.GrandTotal = Math.Round(subtotal + (offerEntity.FiscalStamp ?? 0), 2);
+                        offerEntity.GrandTotal = Round2(subtotal + (offerEntity.FiscalStamp ?? 0));
                     }
 
 
@@ -1086,7 +1086,7 @@ namespace MyApi.Modules.Deals.Services
             {
                 // Removing the last item zeroes the value rather than keeping the stale total.
                 deal.EstimatedValue = (deal.Items != null && deal.Items.Any())
-                    ? Math.Round(deal.Items.Sum(i => i.LineTotal), 2)
+                    ? Round2(deal.Items.Sum(i => i.LineTotal))
                     : 0m;
                 deal.ModifiedDate = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
@@ -1205,14 +1205,20 @@ namespace MyApi.Modules.Deals.Services
             InstallationName = dto.InstallationName,
         };
 
+        // Money rounds half-away-from-zero, matching SaleTotalsCalculator and
+        // InvoiceService.Round2. Plain Math.Round uses banker's rounding, so a
+        // deal line at x.xx5 rounded one way here and the other way once the same
+        // figures reached an offer/invoice — a 1-centime drift on conversion.
+        private static decimal Round2(decimal v) => Math.Round(v, 2, MidpointRounding.AwayFromZero);
+
         private static decimal ComputeLineTotal(decimal qty, decimal unitPrice, decimal discount, string discountType)
         {
             var gross = qty * unitPrice;
             // Round to 2 dp to match the decimal(18,2) columns (no compute-vs-stored drift)
             // and never emit a negative total, on either branch.
-            if (discount <= 0) return Math.Round(Math.Max(gross, 0), 2);
+            if (discount <= 0) return Round2(Math.Max(gross, 0));
             var net = discountType == "fixed" ? gross - discount : gross * (1 - discount / 100m);
-            return Math.Round(Math.Max(net, 0), 2);
+            return Round2(Math.Max(net, 0));
         }
 
         /// <summary>If a deal has line items, its value is the sum of them; otherwise keep the manual estimate.</summary>
@@ -1220,7 +1226,7 @@ namespace MyApi.Modules.Deals.Services
         {
             if (deal == null) return 0;
             if (deal.Items != null && deal.Items.Any())
-                return Math.Round(deal.Items.Sum(i => i.LineTotal), 2);
+                return Round2(deal.Items.Sum(i => i.LineTotal));
             return deal.EstimatedValue;
         }
 

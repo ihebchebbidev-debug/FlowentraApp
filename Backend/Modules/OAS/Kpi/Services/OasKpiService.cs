@@ -83,26 +83,41 @@ public class OasKpiService : IOasKpiService
             -- is_corrected = false: a correction is an append-only NEW row
             -- (trg_oas_decl_correction flags the original), so summing both
             -- double-counted the superseded quantities in every KPI.
-            select coalesce(sum(quantity_ok), 0) as "Ok", coalesce(sum(quantity_nok), 0) as "Nok"
-            from oas_declarations
-            where tenant_id = {0}
-              and ({1}::uuid is null or post_id = {1})
-              and occurred_at >= {2} and occurred_at < {3}
-              and is_corrected = false
-            """, tenantId, postId, fromTs, toTs).FirstOrDefaultAsync() ?? new DeclAgg();
+            -- The line filter joins oas_posts: without it a line-level call
+            -- (postId null, lineId set) summed EVERY post's production in the
+            -- tenant against this one line's downtime, inflating its quality,
+            -- performance and OEE.
+            select coalesce(sum(d.quantity_ok), 0) as "Ok", coalesce(sum(d.quantity_nok), 0) as "Nok"
+            from oas_declarations d
+            left join oas_posts p on p.id = d.post_id
+            where d.tenant_id = {0}
+              and ({1}::uuid is null or d.post_id = {1})
+              and ({4}::uuid is null or p.line_id = {4})
+              and d.occurred_at >= {2} and d.occurred_at < {3}
+              and d.is_corrected = false
+            """, tenantId, postId, fromTs, toTs, lineId).FirstOrDefaultAsync() ?? new DeclAgg();
 
         var openingMin = await ResolveOpeningMinAsync(tenantId, postId, lineId, from);
         var (cadence, cadenceKnown) = await ResolveCadenceAsync(tenantId, postId);
 
+        // ResolveOpeningMinAsync returns ONE production day's opening minutes,
+        // but this method aggregates over the whole [from, to] window. Scale the
+        // opening by the day count for the availability/performance math so a
+        // multi-day range doesn't measure many days of downtime against a single
+        // day's opening (which drove availability negative → clamped to 0). The
+        // DTO still reports the per-day OpeningMin, which callers scale as needed.
+        var dayCount = Math.Max(1, to.DayNumber - from.DayNumber + 1);
+        var openingMinPeriod = Math.Max(1, openingMin * dayCount);
+
         var stopMinutes = stopRows.StopSeconds / 60;
-        var availability = Clamp0100(((double)(openingMin - stopMinutes) / openingMin) * 100);
+        var availability = Clamp0100(((double)(openingMinPeriod - stopMinutes) / openingMinPeriod) * 100);
         var totalQty = declRows.Ok + declRows.Nok;
         var quality = Clamp0100((double)(declRows.Ok / Math.Max(1, totalQty)) * 100);
 
         double? performance = null;
         if (cadenceKnown)
         {
-            var runHours = Math.Max(0, openingMin - stopMinutes) / 60.0;
+            var runHours = Math.Max(0, openingMinPeriod - stopMinutes) / 60.0;
             var theoretical = Math.Max(1, (decimal)runHours * cadence);
             performance = Clamp0100((double)(totalQty / theoretical) * 100);
         }

@@ -204,7 +204,8 @@ namespace MyApi.Modules.Sales.DTOs
         public string? LostReason { get; set; }
         public string? MaterialsFulfillment { get; set; }
         public string? ServiceOrdersStatus { get; set; }
-        
+        public string? Notes { get; set; }
+
         // Service order configuration for workflow auto-creation
         public ServiceOrderConfigDto? ServiceOrderConfig { get; set; }
     }

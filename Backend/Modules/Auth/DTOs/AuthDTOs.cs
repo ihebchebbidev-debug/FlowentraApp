@@ -183,6 +183,15 @@ namespace MyApi.Modules.Auth.DTOs
         [Required]
         [EmailAddress]
         public string Email { get; set; } = string.Empty;
+
+        /// <summary>"google" or "microsoft".</summary>
+        public string? Provider { get; set; }
+
+        /// <summary>OAuth2 access token (Google token-client / Microsoft) to be verified server-side.</summary>
+        public string? AccessToken { get; set; }
+
+        /// <summary>OpenID Connect ID token (Google One Tap credential) to be verified server-side.</summary>
+        public string? IdToken { get; set; }
     }
 
     /// <summary>

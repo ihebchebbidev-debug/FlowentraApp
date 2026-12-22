@@ -448,6 +448,29 @@ namespace MyApi.Modules.Articles.Services
                         Notes = $"Item: {item.ItemName}, Qty: {item.Quantity}"
                     }, userId, userName, ipAddress);
 
+                    // Symmetric to Fix #4 in RestoreStockFromSaleAsync: retag any
+                    // prior "return" rows for this line so a later reopen→restore
+                    // cycle is not swallowed by the idempotency guard. Without this
+                    // the SECOND restore of the same line (ref {saleId}:{itemId},
+                    // type "return") collides with the first and silently skips
+                    // putting the stock back, while the sale reports success.
+                    var reversedReturnTag = $"{saleId}:{item.Id}:deducted-{DateTime.UtcNow.Ticks}";
+                    var priorReturns = await _context.Set<StockTransaction>()
+                        .Where(t => t.ArticleId == item.ArticleId.Value
+                                    && t.TransactionType == "return"
+                                    && t.ReferenceType == "sale"
+                                    && t.ReferenceId == $"{saleId}:{item.Id}")
+                        .ToListAsync();
+                    foreach (var prior in priorReturns)
+                    {
+                        prior.ReferenceId = reversedReturnTag;
+                        prior.Notes = string.IsNullOrEmpty(prior.Notes)
+                            ? "Superseded by sale deduction"
+                            : prior.Notes + " | Superseded by sale deduction";
+                    }
+                    if (priorReturns.Count > 0)
+                        await _context.SaveChangesAsync();
+
                     result.Transactions.Add(transaction);
                     result.ItemsDeducted++;
                 }

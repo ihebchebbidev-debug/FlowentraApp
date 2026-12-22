@@ -286,6 +286,13 @@ export class SalesService {
     if (data.taxes !== undefined) updateRequest.taxes = data.taxes;
     if (data.taxType !== undefined) updateRequest.taxType = data.taxType;
     if (data.discount !== undefined) updateRequest.discount = data.discount;
+    // These were silently dropped before, so editing a sale's discount type,
+    // fiscal stamp or notes never persisted. (Base amount is intentionally not
+    // forwarded here: the backend maps it onto TotalAmount, and the subtotal is
+    // derived from line items, which this path does not yet sync.)
+    if (data.discountType !== undefined) updateRequest.discountType = data.discountType;
+    if (data.fiscalStamp !== undefined) updateRequest.fiscalStamp = data.fiscalStamp;
+    if (data.notes !== undefined) updateRequest.notes = data.notes;
     if (data.actualCloseDate !== undefined) updateRequest.actualCloseDate = data.actualCloseDate?.toISOString();
     if (data.lostReason !== undefined) updateRequest.lostReason = data.lostReason;
     // Pass service order config for workflow auto-creation

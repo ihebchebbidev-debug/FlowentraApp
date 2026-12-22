@@ -45,7 +45,7 @@ namespace MyApi.Modules.Deals.Models
         [Column("UnitPrice", TypeName = "decimal(18,2)")]
         public decimal UnitPrice { get; set; } = 0;
 
-        [Column("Discount", TypeName = "decimal(5,2)")]
+        [Column("Discount", TypeName = "decimal(18,2)")]
         public decimal Discount { get; set; } = 0;
 
         [Column("DiscountType")]

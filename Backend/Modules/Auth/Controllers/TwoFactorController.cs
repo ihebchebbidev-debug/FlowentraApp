@@ -153,7 +153,14 @@ namespace MyApi.Modules.Auth.Controllers
             {
                 new(ClaimTypes.NameIdentifier, admin.Id.ToString()),
                 new(ClaimTypes.Email, admin.Email),
-                new(ClaimTypes.Name, admin.Username),
+                new(ClaimTypes.Name, $"{admin.FirstName} {admin.LastName}"),
+                // Match the normal admin token (AuthService.GenerateTokensAsync) so /me,
+                // change-password, logout and admin detection work for 2FA logins too.
+                new("UserId", admin.Id.ToString()),
+                new("FirstName", admin.FirstName ?? ""),
+                new("LastName", admin.LastName ?? ""),
+                new("Industry", admin.Industry ?? ""),
+                new("UserType", "MainAdminUser"),
                 new("login_type", "admin"),
             };
             var dbSlug = GetRequestDbSlug();
@@ -181,8 +188,21 @@ namespace MyApi.Modules.Auth.Controllers
                 new(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new(ClaimTypes.Email, user.Email),
                 new(ClaimTypes.Name, $"{user.FirstName} {user.LastName}"),
-                new("login_type", "user"),
+                // Match the normal user token (AuthService.GenerateUserTokensAsync): without
+                // UserId/tenant_id the token was treated as "legacy" by TenantMiddleware and
+                // allowed ANY X-Target-Tenant (cross-company access), and /me etc. 401'd.
+                new("UserId", user.Id.ToString()),
+                new("FirstName", user.FirstName ?? ""),
+                new("LastName", user.LastName ?? ""),
+                new("Role", user.Role ?? "User"),
                 new(ClaimTypes.Role, user.Role ?? "User"),
+                new("UserType", "RegularUser"),
+                new("login_type", "user"),
+                // Pin the token to the user's company so cross-company targeting is enforced.
+                new("tenant_id", user.TenantId.ToString()),
+                // can_switch_company is a role grant not evaluated on the 2FA path; default
+                // false (safe). Users who can switch re-acquire it on a normal login.
+                new("can_switch_company", "false"),
             };
             var dbSlug = GetRequestDbSlug();
             if (!string.IsNullOrEmpty(dbSlug)) claims.Add(new Claim("db_tenant", dbSlug));

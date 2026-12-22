@@ -6,6 +6,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.Json;
 
 namespace MyApi.Modules.Auth.Controllers
 {
@@ -19,14 +22,16 @@ namespace MyApi.Modules.Auth.Controllers
         private readonly ISystemLogService _systemLogService;
         private readonly IConfiguration _configuration;
         private readonly ApplicationDbContext _context;
+        private readonly IHttpClientFactory _httpClientFactory;
 
         public AuthController(
-            IAuthService authService, 
+            IAuthService authService,
             IForgotEmailService forgotEmailService,
-            ILogger<AuthController> logger, 
-            ISystemLogService systemLogService, 
+            ILogger<AuthController> logger,
+            ISystemLogService systemLogService,
             IConfiguration configuration,
-            ApplicationDbContext context)
+            ApplicationDbContext context,
+            IHttpClientFactory httpClientFactory)
         {
             _authService = authService;
             _forgotEmailService = forgotEmailService;
@@ -34,6 +39,7 @@ namespace MyApi.Modules.Auth.Controllers
             _systemLogService = systemLogService;
             _configuration = configuration;
             _context = context;
+            _httpClientFactory = httpClientFactory;
         }
 
         /// <summary>
@@ -307,7 +313,18 @@ namespace MyApi.Modules.Auth.Controllers
                     });
                 }
 
-                var response = await _authService.OAuthLoginAsync(request.Email);
+                // SECURITY: never trust a client-supplied email. Require and verify a
+                // provider token (Google/Microsoft) server-side, and use the email the
+                // provider itself returns. Without this, anyone could mint a real
+                // session for any account just by knowing its email address.
+                var verifiedEmail = await VerifyOAuthEmailAsync(request);
+                if (string.IsNullOrWhiteSpace(verifiedEmail))
+                {
+                    _logger.LogWarning("OAuth login rejected: provider token missing/invalid for {Email}", request.Email);
+                    return Unauthorized(new AuthResponseDto { Success = false, Message = "OAuth verification failed" });
+                }
+
+                var response = await _authService.OAuthLoginAsync(verifiedEmail);
 
                 if (!response.Success)
                 {
@@ -327,6 +344,71 @@ namespace MyApi.Modules.Auth.Controllers
                     Message = "An internal error occurred during OAuth login"
                 });
             }
+        }
+
+        /// <summary>
+        /// Verifies a provider OAuth token server-side and returns the provider-asserted
+        /// email, or null if verification fails. Google access tokens are checked via the
+        /// userinfo endpoint; Google One Tap ID tokens via tokeninfo (audience must match
+        /// our configured client id); Microsoft access tokens via Graph /me.
+        /// </summary>
+        private async Task<string?> VerifyOAuthEmailAsync(OAuthLoginRequest request)
+        {
+            try
+            {
+                var provider = (request.Provider ?? "google").ToLowerInvariant();
+                var http = _httpClientFactory.CreateClient();
+                http.Timeout = TimeSpan.FromSeconds(10);
+
+                // Access-token path
+                if (!string.IsNullOrWhiteSpace(request.AccessToken))
+                {
+                    if (provider == "microsoft")
+                    {
+                        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", request.AccessToken);
+                        var mr = await http.GetAsync("https://graph.microsoft.com/v1.0/me");
+                        if (!mr.IsSuccessStatusCode) return null;
+                        var mj = JsonSerializer.Deserialize<JsonElement>(await mr.Content.ReadAsStringAsync());
+                        var mail = mj.TryGetProperty("mail", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+                        if (string.IsNullOrEmpty(mail) && mj.TryGetProperty("userPrincipalName", out var upn)) mail = upn.GetString();
+                        return mail;
+                    }
+
+                    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", request.AccessToken);
+                    var gr = await http.GetAsync("https://www.googleapis.com/oauth2/v3/userinfo");
+                    if (!gr.IsSuccessStatusCode) return null;
+                    var gj = JsonSerializer.Deserialize<JsonElement>(await gr.Content.ReadAsStringAsync());
+                    if (!IsEmailVerified(gj)) return null;
+                    return gj.TryGetProperty("email", out var ge) ? ge.GetString() : null;
+                }
+
+                // ID-token path (Google One Tap credential)
+                if (!string.IsNullOrWhiteSpace(request.IdToken) && provider == "google")
+                {
+                    var tr = await http.GetAsync($"https://oauth2.googleapis.com/tokeninfo?id_token={Uri.EscapeDataString(request.IdToken)}");
+                    if (!tr.IsSuccessStatusCode) return null;
+                    var tj = JsonSerializer.Deserialize<JsonElement>(await tr.Content.ReadAsStringAsync());
+                    var aud = tj.TryGetProperty("aud", out var a) ? a.GetString() : null;
+                    var expectedAud = _configuration["OAuth:Google:ClientId"];
+                    if (!string.IsNullOrEmpty(expectedAud) && !string.Equals(aud, expectedAud, StringComparison.Ordinal)) return null;
+                    if (!IsEmailVerified(tj)) return null;
+                    return tj.TryGetProperty("email", out var te) ? te.GetString() : null;
+                }
+
+                return null;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "OAuth token verification failed");
+                return null;
+            }
+        }
+
+        private static bool IsEmailVerified(JsonElement j)
+        {
+            if (!j.TryGetProperty("email_verified", out var ev)) return false;
+            return ev.ValueKind == JsonValueKind.True
+                || (ev.ValueKind == JsonValueKind.String && string.Equals(ev.GetString(), "true", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -603,6 +685,10 @@ namespace MyApi.Modules.Auth.Controllers
         {
             try
             {
+                // Only a MainAdminUser may enumerate admin accounts.
+                var isMainAdmin = string.Equals(User.FindFirst("UserType")?.Value, "MainAdminUser", StringComparison.OrdinalIgnoreCase);
+                if (!isMainAdmin) return Forbid();
+
                 var users = await _authService.GetAllAdminUsersAsync();
                 return Ok(users);
             }
@@ -1082,11 +1168,10 @@ namespace MyApi.Modules.Auth.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Database test failed");
-                return StatusCode(500, new 
-                { 
+                return StatusCode(500, new
+                {
                     databaseConnected = false,
                     message = "Database connection test failed",
-                    error = ex.Message,
                     timestamp = DateTime.UtcNow
                 });
             }
@@ -1152,17 +1237,10 @@ namespace MyApi.Modules.Auth.Controllers
             }
             catch (Exception ex)
             {
-                diagnostics["step"] = "exception_thrown";
-                diagnostics["exception_type"] = ex.GetType().FullName ?? "Unknown";
-                diagnostics["exception_message"] = ex.Message;
-                diagnostics["stack_trace"] = ex.StackTrace?.Split('\n').Take(10).ToArray() ?? Array.Empty<string>();
-                if (ex.InnerException != null)
-                {
-                    diagnostics["inner_exception_type"] = ex.InnerException.GetType().FullName ?? "Unknown";
-                    diagnostics["inner_exception_message"] = ex.InnerException.Message;
-                }
-                
                 _logger.LogError(ex, "Test signup diagnostic failed at step: {Step}", diagnostics["step"]);
+                // Do not leak exception type / message / stack trace to the caller.
+                diagnostics["step"] = "exception_thrown";
+                diagnostics["error"] = "internal error";
                 return StatusCode(500, diagnostics);
             }
         }

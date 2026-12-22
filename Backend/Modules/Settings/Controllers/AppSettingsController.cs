@@ -48,6 +48,12 @@ namespace MyApi.Modules.Settings.Controllers
         [HttpPut("{key}")]
         public async Task<IActionResult> Update(string key, [FromBody] UpdateAppSettingRequest request)
         {
+            // Application settings are global (not tenant-scoped), so only a
+            // MainAdminUser may change them — a regular user must not rewrite
+            // platform-wide configuration.
+            if (User.FindFirst("login_type")?.Value != "admin")
+                return Forbid();
+
             if (string.IsNullOrWhiteSpace(request.Value))
                 return BadRequest(new { success = false, message = "Value is required" });
 

@@ -56,6 +56,7 @@ namespace MyApi.Modules.Auth.Services
         // and is revoked server-side on logout/reset (RefreshToken cleared).
         private const int AccessTokenHours = 4;
         private const int RefreshTokenDays = 30;
+        private const int MaxOtpAttempts = 5;
 
         public AuthService(
             ApplicationDbContext context,
@@ -1009,7 +1010,7 @@ namespace MyApi.Modules.Auth.Services
         // Generate tokens for MainAdminUser (Id=1 always)
         private (string accessToken, string refreshToken, DateTime expiresAt) GenerateTokensAsync(MainAdminUser user)
         {
-            var jwtKey = _configuration["Jwt:Key"] ?? "YourSuperSecretKeyHere12345";
+            var jwtKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is not configured. Set Jwt__Key in environment with a secure random value (>=32 bytes).");
             var jwtIssuer = _configuration["Jwt:Issuer"] ?? "FlowServiceBackend";
             var jwtAudience = _configuration["Jwt:Audience"] ?? "FlowServiceFrontend";
 
@@ -1222,7 +1223,7 @@ namespace MyApi.Modules.Auth.Services
         // Generate tokens for regular Users (Id >= 2)
         private (string accessToken, string refreshToken, DateTime expiresAt) GenerateUserTokensAsync(User user, bool canSwitchCompany = false)
         {
-            var jwtKey = _configuration["Jwt:Key"] ?? "YourSuperSecretKeyHere12345";
+            var jwtKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is not configured. Set Jwt__Key in environment with a secure random value (>=32 bytes).");
             var jwtIssuer = _configuration["Jwt:Issuer"] ?? "FlowServiceBackend";
             var jwtAudience = _configuration["Jwt:Audience"] ?? "FlowServiceFrontend";
 
@@ -1246,7 +1247,9 @@ namespace MyApi.Modules.Auth.Services
             var dbSlug = GetRequestDbSlug();
             if (!string.IsNullOrEmpty(dbSlug)) claims.Add(new Claim("db_tenant", dbSlug));
 
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+            var keyBytes = Encoding.UTF8.GetBytes(jwtKey);
+            if (keyBytes.Length < 32) throw new InvalidOperationException("Configuration error: Jwt:Key must be at least 32 bytes (256 bits). Set Jwt__Key in environment with a secure random value.");
+            var key = new SymmetricSecurityKey(keyBytes);
             var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
             // A4: the ACCESS token is short-lived; the returned expiry is the
@@ -1326,6 +1329,7 @@ namespace MyApi.Modules.Auth.Services
                     // Store OTP in database (expires in 5 minutes)
                     admin.OtpCode = otp;
                     admin.OtpExpiresAt = DateTime.UtcNow.AddMinutes(5);
+                    admin.OtpAttempts = 0;
                     admin.UpdatedAt = DateTime.UtcNow;
 
                     await _context.SaveChangesAsync();
@@ -1398,6 +1402,7 @@ namespace MyApi.Modules.Auth.Services
                     // Store OTP in database (expires in 5 minutes)
                     regularUser.OtpCode = otp;
                     regularUser.OtpExpiresAt = DateTime.UtcNow.AddMinutes(5);
+                    regularUser.OtpAttempts = 0;
                     regularUser.ModifyDate = DateTime.UtcNow;
                     regularUser.ModifyUser = "system";
 
@@ -1487,6 +1492,15 @@ namespace MyApi.Modules.Auth.Services
 
                     if (admin.OtpCode != request.OtpCode)
                     {
+                        admin.OtpAttempts += 1;
+                        if (admin.OtpAttempts >= MaxOtpAttempts)
+                        {
+                            // Too many wrong guesses: invalidate the code so it can't be brute-forced.
+                            admin.OtpCode = null;
+                            admin.OtpExpiresAt = null;
+                            admin.OtpAttempts = 0;
+                        }
+                        await _context.SaveChangesAsync();
                         return new VerifyOtpResponseDto { Success = false, Message = "Invalid OTP code. Please check and try again." };
                     }
 
@@ -1495,6 +1509,7 @@ namespace MyApi.Modules.Auth.Services
                     admin.PasswordResetTokenExpiresAt = DateTime.UtcNow.AddHours(1);
                     admin.OtpCode = null;
                     admin.OtpExpiresAt = null;
+                    admin.OtpAttempts = 0;
                     admin.UpdatedAt = DateTime.UtcNow;
 
                     await _context.SaveChangesAsync();
@@ -1526,6 +1541,14 @@ namespace MyApi.Modules.Auth.Services
 
                     if (regularUser.OtpCode != request.OtpCode)
                     {
+                        regularUser.OtpAttempts += 1;
+                        if (regularUser.OtpAttempts >= MaxOtpAttempts)
+                        {
+                            regularUser.OtpCode = null;
+                            regularUser.OtpExpiresAt = null;
+                            regularUser.OtpAttempts = 0;
+                        }
+                        await _context.SaveChangesAsync();
                         return new VerifyOtpResponseDto { Success = false, Message = "Invalid OTP code. Please check and try again." };
                     }
 
@@ -1534,6 +1557,7 @@ namespace MyApi.Modules.Auth.Services
                     regularUser.PasswordResetTokenExpiresAt = DateTime.UtcNow.AddHours(1);
                     regularUser.OtpCode = null;
                     regularUser.OtpExpiresAt = null;
+                    regularUser.OtpAttempts = 0;
                     regularUser.ModifyDate = DateTime.UtcNow;
                     regularUser.ModifyUser = "system";
 

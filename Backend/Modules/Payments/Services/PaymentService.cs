@@ -308,6 +308,21 @@ namespace MyApi.Modules.Payments.Services
                         {
                             installment.Status = "partially_paid";
                         }
+
+                        // Reopen the parent plan: removing a payment can undo the
+                        // "all installments paid" condition that marked it completed.
+                        var plan = await _context.PaymentPlans.FindAsync(installment.PlanId);
+                        if (plan != null && plan.Status == "completed")
+                        {
+                            var allInstallments = await _context.PaymentPlanInstallments
+                                .Where(i => i.PlanId == plan.Id)
+                                .ToListAsync();
+                            if (!allInstallments.All(i => i.Status == "paid"))
+                            {
+                                plan.Status = "active";
+                                plan.UpdatedAt = DateTime.UtcNow;
+                            }
+                        }
                     }
                 }
 

@@ -282,7 +282,11 @@ builder.Services.AddScoped<MyApi.Modules.Settings.Services.IModuleScopeProvider>
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
-        var jwtKey = builder.Configuration["Jwt:Key"] ?? "YourSuperSecretKeyHere12345";
+        // A4: fail closed — never fall back to a public hardcoded signing key
+        // (that would let anyone forge admin/user JWTs). Require a strong key.
+        var jwtKey = builder.Configuration["Jwt:Key"];
+        if (string.IsNullOrEmpty(jwtKey) || Encoding.UTF8.GetBytes(jwtKey).Length < 32)
+            throw new InvalidOperationException("Jwt:Key is not configured or is shorter than 32 bytes (256 bits). Set Jwt__Key in the environment with a secure random value.");
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -299,6 +303,22 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             // Small tolerance for host/client clock drift so legitimate tokens near
             // the expiry boundary don't spuriously 401 (Zero was over-strict).
             ClockSkew = TimeSpan.FromMinutes(2)
+        };
+
+        // B1: SignalR websockets cannot send an Authorization header, so the
+        // client passes the JWT as ?access_token=... on the hub URL. Read it
+        // for the hub path only, so the [Authorize] on WorkflowHub actually
+        // authenticates the connection instead of rejecting every client.
+        options.Events = new Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerEvents
+        {
+            OnMessageReceived = ctx =>
+            {
+                var accessToken = ctx.Request.Query["access_token"];
+                var path = ctx.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+                    ctx.Token = accessToken;
+                return Task.CompletedTask;
+            }
         };
     });
 
@@ -1404,6 +1424,34 @@ CREATE INDEX IF NOT EXISTS ""IX_OutboundEmailLogs_Tenant_Created""
         catch (Exception ex)
         {
             migrationLogger.LogWarning(ex, "⚠️ Could not ensure PaymentReminderLogs table — reminder dedupe falls back to best-effort.");
+        }
+
+        // ─── Widen line-item Discount columns to decimal(18,2) ───
+        // The schema synchronizer is additive-only (it never changes column
+        // types), so legacy tenant databases keep the original decimal(5,2)
+        // which overflows on a fixed (non-percentage) discount ≥ 1000. These
+        // ALTER COLUMNs are idempotent and guarded by table existence.
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                DO $$
+                BEGIN
+                    IF to_regclass('""SaleItems""')  IS NOT NULL THEN
+                        ALTER TABLE ""SaleItems""  ALTER COLUMN ""Discount"" TYPE decimal(18,2);
+                    END IF;
+                    IF to_regclass('""OfferItems""') IS NOT NULL THEN
+                        ALTER TABLE ""OfferItems"" ALTER COLUMN ""Discount"" TYPE decimal(18,2);
+                    END IF;
+                    IF to_regclass('""DealItems""')  IS NOT NULL THEN
+                        ALTER TABLE ""DealItems""  ALTER COLUMN ""Discount"" TYPE decimal(18,2);
+                    END IF;
+                END $$;
+            ");
+            migrationLogger.LogInformation("✅ Line-item Discount columns widened to decimal(18,2) (idempotent).");
+        }
+        catch (Exception ex)
+        {
+            migrationLogger.LogWarning(ex, "⚠️ Could not widen Discount columns — fixed discounts ≥ 1000 may overflow until fixed.");
         }
     }
     catch (Exception ex)
