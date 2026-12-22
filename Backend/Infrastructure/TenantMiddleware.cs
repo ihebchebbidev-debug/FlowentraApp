@@ -111,6 +111,25 @@ public class TenantMiddleware
             || path.Contains("/swagger", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Paths exempt from the A3 db_tenant binding check: session-lifecycle and
+    /// bootstrap surfaces (auth/2FA), anonymous/public endpoints, the OAS module
+    /// (its own token scheme has no db_tenant claim and its own middleware),
+    /// health and swagger, plus anything outside /api/.
+    /// </summary>
+    private static bool IsTokenBindingExemptPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return true;
+        if (!path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)) return true;
+        return path.Contains("/api/auth", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/api/twofactor", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/api/email-verification", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/api/public", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/api/oas", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/api/health", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/swagger", StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task InvokeAsync(HttpContext context)
     {
         var tenant = context.Request.Headers[TenantHeaderName].FirstOrDefault()?.Trim().ToLowerInvariant();
@@ -125,6 +144,42 @@ public class TenantMiddleware
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "🏢 TENANT-MIDDLEWARE: Could not initialize tenant cache for db='{Db}'", dbSlug ?? "default");
+        }
+
+        // ── A3: bind each token to the database it was minted for ──
+        // X-Tenant selects the physical database. A token issued after
+        // authenticating against one DB must never be replayed against another
+        // (that was a cross-tenant read/write hole). The login/refresh slug is
+        // stamped into the token as the 'db_tenant' claim (AuthService /
+        // TwoFactorController); enforce the match here for authenticated requests
+        // that target a concrete database. __all__/default and module surfaces
+        // with their own scheme (OAS) or no DB selection are exempt.
+        if ((context.User?.Identity?.IsAuthenticated ?? false)
+            && !string.IsNullOrEmpty(dbSlug)
+            && !string.Equals(dbSlug, ViewAllSentinel, StringComparison.OrdinalIgnoreCase)
+            && !IsTokenBindingExemptPath(context.Request.Path.Value))
+        {
+            var boundSlug = context.User.FindFirst("db_tenant")?.Value;
+            if (string.IsNullOrEmpty(boundSlug))
+            {
+                // Legacy token minted before DB-binding existed. Reject with 401
+                // so the client's refresh-on-401 handler transparently re-issues
+                // it WITH the claim (refresh carries the same X-Tenant, so the new
+                // token is correctly bound). This closes the hole for pre-existing
+                // sessions without a flag-day re-login; sessions whose refresh is
+                // gone simply land on the sign-in page.
+                _logger.LogInformation("🔐 TENANT-MIDDLEWARE: unbound (legacy) token on db='{Db}' → 401 to force token upgrade", dbSlug);
+                context.Response.StatusCode = 401;
+                await context.Response.WriteAsJsonAsync(new { error = "token_upgrade_required", message = "Your session is being upgraded — please retry." });
+                return;
+            }
+            if (!string.Equals(boundSlug, dbSlug, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("🚫 TENANT-MIDDLEWARE: token bound to db='{Bound}' used against db='{Req}'", boundSlug, dbSlug);
+                context.Response.StatusCode = 403;
+                await context.Response.WriteAsJsonAsync(new { error = "tenant_mismatch", message = "This session is not valid for the selected workspace. Please sign in again." });
+                return;
+            }
         }
 
         // ── Fix #2: explicit X-View-All header on a real subdomain ──

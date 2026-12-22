@@ -7,6 +7,7 @@ using MyApi.Modules.Shared.Services;
 using MyApi.Modules.Tenants.Models;
 using MyApi.Modules.Tenants.Services;
 using MyApi.Infrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
@@ -48,6 +49,13 @@ namespace MyApi.Modules.Auth.Services
         private readonly IForgotEmailService _forgotEmailService;
         private readonly TenantSeeder _tenantSeeder;
         private readonly ITwoFactorService _twoFactorService;
+        private readonly IHttpContextAccessor _httpContextAccessor;
+
+        // A4: access tokens are short-lived (enforced by ValidateLifetime=true in
+        // Program.cs); the opaque refresh token stays valid for the refresh window
+        // and is revoked server-side on logout/reset (RefreshToken cleared).
+        private const int AccessTokenHours = 4;
+        private const int RefreshTokenDays = 30;
 
         public AuthService(
             ApplicationDbContext context,
@@ -56,7 +64,8 @@ namespace MyApi.Modules.Auth.Services
             IDefaultWorkflowSeeder workflowSeeder,
             IForgotEmailService forgotEmailService,
             TenantSeeder tenantSeeder,
-            ITwoFactorService twoFactorService)
+            ITwoFactorService twoFactorService,
+            IHttpContextAccessor httpContextAccessor)
         {
             _context = context;
             _configuration = configuration;
@@ -65,6 +74,34 @@ namespace MyApi.Modules.Auth.Services
             _forgotEmailService = forgotEmailService;
             _tenantSeeder = tenantSeeder;
             _twoFactorService = twoFactorService;
+            _httpContextAccessor = httpContextAccessor;
+        }
+
+        /// <summary>
+        /// A3: the database slug (X-Tenant) the current request authenticated
+        /// against, normalized the same way TenantMiddleware does. Returns null
+        /// for the default DB and for the cross-company view-all sentinel, so a
+        /// token minted in those contexts is simply not DB-bound (never bound to
+        /// the wrong slug). Stamped into tokens as the 'db_tenant' claim.
+        /// </summary>
+        private string? GetRequestDbSlug()
+        {
+            var ctx = _httpContextAccessor.HttpContext;
+            if (ctx == null) return null;
+
+            var slug = ctx.Items["Tenant"] as string;
+            if (string.IsNullOrWhiteSpace(slug))
+            {
+                slug = ctx.Request.Headers[TenantMiddleware.TenantHeaderName].FirstOrDefault();
+            }
+            slug = slug?.Trim().ToLowerInvariant();
+
+            if (string.IsNullOrWhiteSpace(slug)
+                || string.Equals(slug, TenantMiddleware.ViewAllSentinel, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            return slug;
         }
 
 
@@ -976,7 +1013,7 @@ namespace MyApi.Modules.Auth.Services
             var jwtIssuer = _configuration["Jwt:Issuer"] ?? "FlowServiceBackend";
             var jwtAudience = _configuration["Jwt:Audience"] ?? "FlowServiceFrontend";
 
-            var claims = new[]
+            var claims = new List<Claim>
             {
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim(ClaimTypes.Email, user.Email),
@@ -988,28 +1025,33 @@ namespace MyApi.Modules.Auth.Services
                 new Claim("UserType", "MainAdminUser"),
                 new Claim("login_type", "admin")
             };
+            // A3: bind the token to the database it was minted against.
+            var dbSlug = GetRequestDbSlug();
+            if (!string.IsNullOrEmpty(dbSlug)) claims.Add(new Claim("db_tenant", dbSlug));
 
             var keyBytes = Encoding.UTF8.GetBytes(jwtKey);
             if (keyBytes.Length < 32) throw new InvalidOperationException("Configuration error: Jwt:Key must be at least 32 bytes (256 bits). Set Jwt__Key in environment with a secure random value.");
             var key = new SymmetricSecurityKey(keyBytes);
             var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-            // Long-lived token (10 years) — matches ValidateLifetime=false so users
-            // are never asked to reconnect.
-            var expiresAt = DateTime.UtcNow.AddYears(10);
+            // A4: the ACCESS token is short-lived; the returned expiry is the
+            // longer REFRESH window stored in TokenExpiresAt (the refresh gate).
+            var now = DateTime.UtcNow;
+            var accessExpiresAt = now.AddHours(AccessTokenHours);
+            var refreshExpiresAt = now.AddDays(RefreshTokenDays);
 
             var token = new JwtSecurityToken(
                 issuer: jwtIssuer,
                 audience: jwtAudience,
                 claims: claims,
-                expires: expiresAt,
+                expires: accessExpiresAt,
                 signingCredentials: credentials
             );
 
             var accessToken = new JwtSecurityTokenHandler().WriteToken(token);
             var refreshToken = GenerateRefreshToken();
 
-            return (accessToken, refreshToken, expiresAt);
+            return (accessToken, refreshToken, refreshExpiresAt);
         }
 
         private string GenerateRefreshToken()
@@ -1184,7 +1226,7 @@ namespace MyApi.Modules.Auth.Services
             var jwtIssuer = _configuration["Jwt:Issuer"] ?? "FlowServiceBackend";
             var jwtAudience = _configuration["Jwt:Audience"] ?? "FlowServiceFrontend";
 
-            var claims = new[]
+            var claims = new List<Claim>
             {
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim(ClaimTypes.Email, user.Email),
@@ -1200,26 +1242,31 @@ namespace MyApi.Modules.Auth.Services
                 // can_switch_company = role-granted permission (settings.switch_company)
                 new Claim("can_switch_company", canSwitchCompany ? "true" : "false")
             };
+            // A3: bind the token to the database it was minted against.
+            var dbSlug = GetRequestDbSlug();
+            if (!string.IsNullOrEmpty(dbSlug)) claims.Add(new Claim("db_tenant", dbSlug));
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
             var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-            // Long-lived token (10 years) — matches ValidateLifetime=false so users
-            // are never asked to reconnect.
-            var expiresAt = DateTime.UtcNow.AddYears(10);
+            // A4: the ACCESS token is short-lived; the returned expiry is the
+            // longer REFRESH window stored in TokenExpiresAt (the refresh gate).
+            var now = DateTime.UtcNow;
+            var accessExpiresAt = now.AddHours(AccessTokenHours);
+            var refreshExpiresAt = now.AddDays(RefreshTokenDays);
 
             var token = new JwtSecurityToken(
                 issuer: jwtIssuer,
                 audience: jwtAudience,
                 claims: claims,
-                expires: expiresAt,
+                expires: accessExpiresAt,
                 signingCredentials: credentials
             );
 
             var accessToken = new JwtSecurityTokenHandler().WriteToken(token);
             var refreshToken = GenerateRefreshToken();
 
-            return (accessToken, refreshToken, expiresAt);
+            return (accessToken, refreshToken, refreshExpiresAt);
         }
 
         /// <summary>

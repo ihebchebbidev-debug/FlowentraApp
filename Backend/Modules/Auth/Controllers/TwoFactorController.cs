@@ -1,4 +1,5 @@
 using MyApi.Data;
+using MyApi.Infrastructure;
 using MyApi.Modules.Auth.DTOs;
 using MyApi.Modules.Auth.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -117,12 +118,36 @@ namespace MyApi.Modules.Auth.Controllers
         }
 
         // ---- token issuance (mirrors AuthService) ----
+        // Access token is short-lived; the returned timestamp is the longer REFRESH
+        // window persisted in TokenExpiresAt (A4). db_tenant binds the token to the
+        // database it was minted against (A3), matching AuthService.
+        private const int AccessTokenHours = 4;
+        private const int RefreshTokenDays = 30;
+
+        /// <summary>The X-Tenant DB slug the request authenticated against, or null
+        /// for the default DB / cross-company view-all sentinel.</summary>
+        private string? GetRequestDbSlug()
+        {
+            var ctx = HttpContext;
+            if (ctx == null) return null;
+            var slug = ctx.Items["Tenant"] as string;
+            if (string.IsNullOrWhiteSpace(slug))
+                slug = ctx.Request.Headers[TenantMiddleware.TenantHeaderName].FirstOrDefault();
+            slug = slug?.Trim().ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(slug)
+                || string.Equals(slug, TenantMiddleware.ViewAllSentinel, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return slug;
+        }
+
         private (string, string, DateTime) IssueAdminTokens(Models.MainAdminUser admin)
         {
             var jwtKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key not configured");
             var issuer = _configuration["Jwt:Issuer"] ?? "MyApi";
             var audience = _configuration["Jwt:Audience"] ?? "MyApiClients";
-            var expiresAt = DateTime.UtcNow.AddHours(12);
+            var now = DateTime.UtcNow;
+            var accessExpiresAt = now.AddHours(AccessTokenHours);
+            var refreshExpiresAt = now.AddDays(RefreshTokenDays);
 
             var claims = new List<Claim>
             {
@@ -131,13 +156,15 @@ namespace MyApi.Modules.Auth.Controllers
                 new(ClaimTypes.Name, admin.Username),
                 new("login_type", "admin"),
             };
+            var dbSlug = GetRequestDbSlug();
+            if (!string.IsNullOrEmpty(dbSlug)) claims.Add(new Claim("db_tenant", dbSlug));
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-            var token = new JwtSecurityToken(issuer, audience, claims, expires: expiresAt, signingCredentials: creds);
+            var token = new JwtSecurityToken(issuer, audience, claims, expires: accessExpiresAt, signingCredentials: creds);
             var access = new JwtSecurityTokenHandler().WriteToken(token);
             var refresh = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            return (access, refresh, expiresAt);
+            return (access, refresh, refreshExpiresAt);
         }
 
         private (string, string, DateTime) IssueUserTokens(Users.Models.User user)
@@ -145,7 +172,9 @@ namespace MyApi.Modules.Auth.Controllers
             var jwtKey = _configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key not configured");
             var issuer = _configuration["Jwt:Issuer"] ?? "MyApi";
             var audience = _configuration["Jwt:Audience"] ?? "MyApiClients";
-            var expiresAt = DateTime.UtcNow.AddHours(12);
+            var now = DateTime.UtcNow;
+            var accessExpiresAt = now.AddHours(AccessTokenHours);
+            var refreshExpiresAt = now.AddDays(RefreshTokenDays);
 
             var claims = new List<Claim>
             {
@@ -155,13 +184,15 @@ namespace MyApi.Modules.Auth.Controllers
                 new("login_type", "user"),
                 new(ClaimTypes.Role, user.Role ?? "User"),
             };
+            var dbSlug = GetRequestDbSlug();
+            if (!string.IsNullOrEmpty(dbSlug)) claims.Add(new Claim("db_tenant", dbSlug));
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-            var token = new JwtSecurityToken(issuer, audience, claims, expires: expiresAt, signingCredentials: creds);
+            var token = new JwtSecurityToken(issuer, audience, claims, expires: accessExpiresAt, signingCredentials: creds);
             var access = new JwtSecurityTokenHandler().WriteToken(token);
             var refresh = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            return (access, refresh, expiresAt);
+            return (access, refresh, refreshExpiresAt);
         }
     }
 }

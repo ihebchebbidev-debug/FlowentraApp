@@ -287,14 +287,18 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         {
             ValidateIssuer = true,
             ValidateAudience = true,
-            // Session expiration disabled — tokens are accepted regardless of `exp`
-            // so users are never prompted to reconnect / re-login.
-            ValidateLifetime = false,
+            // Access tokens are short-lived (see AuthService.AccessTokenHours) and the
+            // client silently refreshes on 401. Enforcing `exp` means a logged-out or
+            // reset session's access token actually stops working once it expires,
+            // instead of being accepted for 10 years (A4).
+            ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
             ValidIssuer = builder.Configuration["Jwt:Issuer"] ?? "MyApi",
             ValidAudience = builder.Configuration["Jwt:Audience"] ?? "MyApiClients",
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
-            ClockSkew = TimeSpan.Zero
+            // Small tolerance for host/client clock drift so legitimate tokens near
+            // the expiry boundary don't spuriously 401 (Zero was over-strict).
+            ClockSkew = TimeSpan.FromMinutes(2)
         };
     });
 
