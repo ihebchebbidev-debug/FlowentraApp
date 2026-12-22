@@ -1187,6 +1187,23 @@ namespace MyApi.Modules.Dispatches.Services
 
             var oldStatus = d.Status;
 
+            // Guard: only accept a known dispatch status. Without this an arbitrary
+            // client-supplied string was written straight into d.Status, which would
+            // make the dispatch invisible to every status-scoped query (open/active
+            // filters, completion cascade, dashboard counts) and strand the row.
+            // This is the full set the codebase uses, including legacy values.
+            var allowedStatuses = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "unscheduled", "pending", "planned", "assigned", "confirmed",
+                "scheduled", "in_progress", "on_hold", "technically_completed",
+                "completed", "invoiced", "closed", "cancelled"
+            };
+            if (string.IsNullOrWhiteSpace(dto.Status) || !allowedStatuses.Contains(dto.Status))
+            {
+                throw new InvalidOperationException(
+                    $"Invalid dispatch status '{dto.Status}'.");
+            }
+
             // Guard: do not allow cancelling a dispatch that is already closed or technically completed
             if (dto.Status == "cancelled"
                 && (oldStatus == "closed" || oldStatus == "technically_completed" || oldStatus == "completed" || oldStatus == "invoiced"))

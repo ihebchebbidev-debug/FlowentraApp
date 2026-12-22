@@ -127,8 +127,20 @@ public class OasSessionWatchdogHostedService : BackgroundService
     private static DateTimeOffset ShiftEndUtc(DateTimeOffset sessionStartedAt, OasShiftTemplate shift)
     {
         var startDate = sessionStartedAt.UtcDateTime.Date;
-        var endDateTime = startDate.Add(shift.EndTime.ToTimeSpan());
-        if (shift.CrossesMidnight) endDateTime = endDateTime.AddDays(1);
+        var endTod = shift.EndTime.ToTimeSpan();
+        var endDateTime = startDate.Add(endTod);
+        if (shift.CrossesMidnight)
+        {
+            // A crossing shift (e.g. 22:00 → 06:00) ends on the day AFTER it
+            // starts — but a session opened in the post-midnight tail already
+            // has startDate on that later day, so blindly adding a day overshot
+            // the real boundary by ~24h. Only add the day when the session was
+            // opened in the evening part (its time-of-day is at or after the end
+            // time); a session opened before the end time is already in the tail
+            // and ends later the same calendar day.
+            if (sessionStartedAt.UtcDateTime.TimeOfDay >= endTod)
+                endDateTime = endDateTime.AddDays(1);
+        }
         return new DateTimeOffset(endDateTime, TimeSpan.Zero);
     }
 }

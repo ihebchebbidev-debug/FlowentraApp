@@ -71,6 +71,7 @@ public class OasIntegrationDeliveryHostedService : BackgroundService
                 {
                     row.Status = "failed";
                     row.LastError = "endpoint_inactive_or_deleted";
+                    try { await db.SaveChangesAsync(ct); } catch { /* retried next sweep */ }
                     continue;
                 }
 
@@ -98,9 +99,25 @@ public class OasIntegrationDeliveryHostedService : BackgroundService
                     row.LastError = ex.Message;
                     if (row.Attempts >= MaxAttempts) row.Status = "failed";
                 }
+
+                // Persist each row's outcome immediately after its POST. A single
+                // batched SaveChanges at the end meant that if the save failed
+                // (e.g. a DB quota error) AFTER some rows had already been POSTed,
+                // the whole change set rolled back and those rows were re-delivered
+                // to the remote endpoint on the next sweep. Saving per row — and
+                // stopping the sweep if a save fails — bounds any re-delivery to at
+                // most the single row whose POST succeeded but whose save failed.
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (Exception saveEx)
+                {
+                    _logger.LogError(saveEx, "🏭 OAS-INTEGRATION-DELIVERY: failed to persist outbox row {RowId} on '{Slug}'; stopping sweep to avoid duplicate re-delivery", row.Id, oasSlug);
+                    break;
+                }
             }
 
-            await db.SaveChangesAsync(ct);
             if (delivered > 0) _logger.LogInformation("🏭 OAS-INTEGRATION-DELIVERY: delivered {Count} outbox row(s) on '{Slug}'", delivered, oasSlug);
         }
         catch (OasTenantNotProvisionedException)

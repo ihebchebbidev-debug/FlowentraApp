@@ -730,13 +730,21 @@ export default function ScheduleEditorPage() {
               <div className="space-y-2">
                 {leaves.map((l) => {
                   const leaveTypeInfo = leaveTypes.find(lt => lt.id === l.leaveType);
-                  const startDate = new Date(l.startDate);
-                  const endDate = new Date(l.endDate);
+                  // Leaves are written as wall-clock time packed into UTC fields
+                  // (see toUtcMidnightIso / Date.UTC(...) on the save side). Shift
+                  // each value so its LOCAL components equal the stored UTC
+                  // components, then every getHours()/format() below reads back the
+                  // exact time/date that was entered — instead of the viewer's local
+                  // offset turning a full-day 00:00Z leave into a "partial" one or
+                  // shifting the date a day in western time zones.
+                  const toWallClock = (d: Date) => new Date(d.getTime() + d.getTimezoneOffset() * 60000);
+                  const startDate = toWallClock(new Date(l.startDate));
+                  const endDate = toWallClock(new Date(l.endDate));
                   const dayCount = differenceInCalendarDays(endDate, startDate) + 1;
-                  
+
                   // Check if this is a partial day leave (same date but different times)
                   const isSameDay = startDate.toDateString() === endDate.toDateString();
-                  const hasTimeComponent = startDate.getHours() !== 0 || startDate.getMinutes() !== 0 || 
+                  const hasTimeComponent = startDate.getHours() !== 0 || startDate.getMinutes() !== 0 ||
                                            endDate.getHours() !== 0 || endDate.getMinutes() !== 0;
                   const isPartialDay = isSameDay && hasTimeComponent;
                   
