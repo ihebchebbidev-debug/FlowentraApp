@@ -78,7 +78,7 @@ public class OasSessionWatchdogHostedService : BackgroundService
             // EF-M5-13 anti-rafale: a shift ending closes every post on the
             // line at once — that is one notification, not thirty.
             var groupWindow = TimeSpan.FromSeconds(
-                await OasSettingsReader.GetIntAsync(db, OasSettingKeys.NotificationGroupWindowSeconds, ct));
+                await OasSettingsReader.GetIntAsync(db, tenantId: null, OasSettingKeys.NotificationGroupWindowSeconds, ct));
 
             foreach (var session in activeSessions)
             {

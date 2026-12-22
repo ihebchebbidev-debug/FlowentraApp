@@ -22,6 +22,21 @@ namespace MyApi.Modules.Users.Controllers
             _logger = logger;
         }
 
+        // Only a MainAdminUser (login_type=admin, the company owner) may manage the
+        // company's user accounts. Without this, ANY authenticated regular user could
+        // create/update/delete users or reset another user's password and take over
+        // their account. GET lookups stay open (the UI resolves names everywhere).
+        private bool IsMainAdmin() => string.Equals(User.FindFirst("login_type")?.Value, "admin", StringComparison.Ordinal);
+
+        // True when the caller is acting on their own account (regular-user self-service).
+        private bool IsSelf(int id)
+        {
+            var uid = User.FindFirst("UserId")?.Value
+                      ?? User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            return int.TryParse(uid, out var callerId) && callerId == id
+                   && string.Equals(User.FindFirst("login_type")?.Value, "user", StringComparison.Ordinal);
+        }
+
         [HttpGet]
         public async Task<IActionResult> GetAllUsers()
         {
@@ -84,6 +99,8 @@ namespace MyApi.Modules.Users.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 if (!ModelState.IsValid)
                 {
                     var errors = ModelState.Values
@@ -149,6 +166,8 @@ namespace MyApi.Modules.Users.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 if (!ModelState.IsValid)
                 {
                     var errors = ModelState.Values
@@ -218,6 +237,8 @@ namespace MyApi.Modules.Users.Controllers
         {
             try
             {
+                if (!IsMainAdmin() && !IsSelf(id)) return Forbid();
+
                 var currentUserEmail = User?.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value;
                 if (string.IsNullOrEmpty(currentUserEmail))
                 {
@@ -249,6 +270,8 @@ namespace MyApi.Modules.Users.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 // Get the current user's email from JWT claims
                 var currentUserEmail = User?.FindFirst(ClaimTypes.Email)?.Value;
                 if (string.IsNullOrEmpty(currentUserEmail))
@@ -292,6 +315,11 @@ namespace MyApi.Modules.Users.Controllers
         {
             try
             {
+                // Admin may reset any user's password; a regular user only their own.
+                // Without this any authenticated user could set another user's password
+                // and log in as them.
+                if (!IsMainAdmin() && !IsSelf(id)) return Forbid();
+
                 if (!ModelState.IsValid)
                 {
                     var errors = ModelState.Values

@@ -59,6 +59,48 @@ const mapApiToLocal = (apiSale: ApiSale & { offer?: { id?: number; offerNumber?:
     return undefined;
   };
 
+  const mappedItems = (apiSale.items || []).map((item: any) => {
+    // Prefer explicit totals from the API; fall back to qty*unitPrice when
+    // both totalPrice and lineTotal are missing/zero. Using a numeric guard
+    // (rather than `||`) preserves intentional zero totals (e.g. comp items).
+    const apiTotal = Number(item.totalPrice);
+    const apiLineTotal = Number(item.lineTotal);
+    const qty = Number(item.quantity) || 0;
+    const unit = Number(item.unitPrice) || 0;
+    const totalPrice =
+      Number.isFinite(apiTotal) && apiTotal > 0
+        ? apiTotal
+        : Number.isFinite(apiLineTotal) && apiLineTotal > 0
+          ? apiLineTotal
+          : qty * unit;
+    return {
+      id: String(item.id || ''),
+      saleId: String(apiSale.id),
+      itemId: String(item.id || ''),
+      itemCode: item.itemCode || '',
+      itemName: item.itemName || item.description || `Item #${item.id}`,
+      type: (item.type === 'service' ? 'service' : 'article') as 'service' | 'article',
+      quantity: qty,
+      unitPrice: unit,
+      totalPrice,
+      description: item.description,
+      discount: item.discount,
+      installationId: item.installationId ? String(item.installationId) : undefined,
+      installationName: item.installationName,
+      requiresServiceOrder: item.requiresServiceOrder,
+      serviceOrderGenerated: item.serviceOrderGenerated,
+      serviceOrderId: item.serviceOrderId,
+    };
+  });
+
+  // `amount` is the editor's SUBTOTAL (base), onto which discount/tax/fiscal are
+  // applied to recompute the grand total. Seeding it with the saved grand total
+  // (apiSale.totalAmount) made EditSale re-apply tax/discount on top of a figure
+  // that already included them, inflating the total on every reopen/save. Derive
+  // the base from the saved line totals instead (same rule as handleItemsChange);
+  // fall back to the grand total only for a sale with no line items.
+  const itemsSubtotal = mappedItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0);
+
   return {
     id: String(apiSale.id),
     saleNumber: apiSale.saleNumber,
@@ -71,45 +113,13 @@ const mapApiToLocal = (apiSale: ApiSale & { offer?: { id?: number; offerNumber?:
     contactLatitude: contactLatitude,
     contactLongitude: contactLongitude,
     contactHasLocation: contactHasLocation,
-    amount: apiSale.totalAmount || 0,
+    amount: mappedItems.length > 0 ? itemsSubtotal : (apiSale.totalAmount || 0),
     currency: (apiSale.currency || 'TND') as 'USD' | 'EUR' | 'GBP' | 'TND',
     status: normalizeStatus(saleStatusConfig, apiSale.status as any) as any,
     stage: (apiSale.stage || 'offer') as any,
     priority: (apiSale.priority || 'medium') as any,
     notes: apiSale.notes || '',
-    items: (apiSale.items || []).map((item: any) => {
-      // Prefer explicit totals from the API; fall back to qty*unitPrice when
-      // both totalPrice and lineTotal are missing/zero. Using a numeric guard
-      // (rather than `||`) preserves intentional zero totals (e.g. comp items).
-      const apiTotal = Number(item.totalPrice);
-      const apiLineTotal = Number(item.lineTotal);
-      const qty = Number(item.quantity) || 0;
-      const unit = Number(item.unitPrice) || 0;
-      const totalPrice =
-        Number.isFinite(apiTotal) && apiTotal > 0
-          ? apiTotal
-          : Number.isFinite(apiLineTotal) && apiLineTotal > 0
-            ? apiLineTotal
-            : qty * unit;
-      return {
-        id: String(item.id || ''),
-        saleId: String(apiSale.id),
-        itemId: String(item.id || ''),
-        itemCode: item.itemCode || '',
-        itemName: item.itemName || item.description || `Item #${item.id}`,
-        type: item.type === 'service' ? 'service' : 'article',
-        quantity: qty,
-        unitPrice: unit,
-        totalPrice,
-        description: item.description,
-        discount: item.discount,
-        installationId: item.installationId ? String(item.installationId) : undefined,
-        installationName: item.installationName,
-        requiresServiceOrder: item.requiresServiceOrder,
-        serviceOrderGenerated: item.serviceOrderGenerated,
-        serviceOrderId: item.serviceOrderId,
-      };
-    }),
+    items: mappedItems,
     assignedTo: apiSale.assignedTo ? String(apiSale.assignedTo) : '',
     assignedToName: apiSale.assignedToName || '',
     tags: [],

@@ -2008,9 +2008,13 @@ namespace MyApi.Modules.Dispatches.Services
                                   where e.ServiceOrderJobId == jobId && !dp.IsDeleted && dp.Status != "cancelled" && dp.Status != "rejected"
                                   select e.Amount).SumAsync();
 
+            // A rejected material line must not contribute to the job's actual
+            // cost — approval is what promotes a usage into the billable roll-up
+            // (same rule as the detail read in GetPlannedAndActualMaterialAsync).
             var totalMat = await (from m in _db.DispatchMaterials
                                   join dp in _db.Dispatches on m.DispatchId equals dp.Id
                                   where m.ServiceOrderJobId == jobId && !dp.IsDeleted && dp.Status != "cancelled" && dp.Status != "rejected"
+                                        && m.ApprovalStatus != "rejected"
                                   select m.TotalPrice).SumAsync();
 
             job.ActualHours = Math.Round(totalMinutes / 60m, 2);
@@ -2695,7 +2699,8 @@ namespace MyApi.Modules.Dispatches.Services
 
             decimal actualTotal = await _db.DispatchMaterials
                 .Where(m => m.DispatchId == dispatchId
-                    && (serviceOrderJobId == null || m.ServiceOrderJobId == serviceOrderJobId))
+                    && (serviceOrderJobId == null || m.ServiceOrderJobId == serviceOrderJobId)
+                    && m.ApprovalStatus != "rejected")
                 .SumAsync(m => (decimal?)m.TotalPrice ?? 0m);
             return (plannedTotal, actualTotal);
         }
@@ -2844,6 +2849,11 @@ namespace MyApi.Modules.Dispatches.Services
                 var dispatchNumber = await _db.Dispatches
                     .Where(x => x.Id == dispatchId).Select(x => x.DispatchNumber).FirstOrDefaultAsync() ?? string.Empty;
                 await SyncMaterialStockForApprovalAsync(m, dispatchNumber, dto.Approved, userId);
+
+                // Approving/rejecting a material line changes which lines count
+                // toward the job's actual cost, so the job roll-up (ActualCost)
+                // must be recomputed — the rollup now excludes rejected lines.
+                await RecalculateServiceOrderJobRollupAsync(m.ServiceOrderJobId);
             }
 
             _logger.LogInformation(

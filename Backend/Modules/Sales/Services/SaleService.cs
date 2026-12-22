@@ -575,9 +575,25 @@ namespace MyApi.Modules.Sales.Services
             if (!isSaleFinalized && updateDto.Discount.HasValue) sale.Discount = updateDto.Discount.Value;
             if (!isSaleFinalized && updateDto.DiscountType != null)
             {
-                sale.DiscountPercent = string.Equals(updateDto.DiscountType, "percentage", StringComparison.OrdinalIgnoreCase)
-                    ? (updateDto.Discount ?? sale.Discount ?? 0)
-                    : (decimal?)null;
+                var toPercentage = string.Equals(updateDto.DiscountType, "percentage", StringComparison.OrdinalIgnoreCase);
+                var wasPercentage = sale.DiscountPercent.HasValue;
+                if (toPercentage != wasPercentage && !updateDto.Discount.HasValue)
+                {
+                    // The discount value's meaning depends on its type (a "50" is
+                    // 50 off as a fixed amount, 50% off as a percentage). Switching
+                    // the type without also sending the new value would silently
+                    // reinterpret the existing amount and corrupt the total, so
+                    // reset it to 0 and require the caller to resend the value
+                    // rather than guess.
+                    sale.Discount = 0;
+                    sale.DiscountPercent = toPercentage ? 0 : (decimal?)null;
+                }
+                else
+                {
+                    sale.DiscountPercent = toPercentage
+                        ? (updateDto.Discount ?? sale.Discount ?? 0)
+                        : (decimal?)null;
+                }
             }
             else if (!isSaleFinalized && updateDto.Discount.HasValue && sale.DiscountPercent.HasValue)
             {

@@ -476,20 +476,25 @@ public class OasHierarchyService : IOasHierarchyService
     // ---- Completeness (spec §7.3, formula corrections v15) --------------------------
     public async Task<OasCompletenessDto> GetCompletenessAsync(int tenantId)
     {
+        // Every raw count below MUST filter tenant_id: a physical OAS database
+        // holds rows for multiple tenants and raw SQL bypasses EF's global
+        // tenant filter, so an unscoped count blends other tenants' data into
+        // this tenant's completeness ratios (the EF CountAsync above is scoped
+        // automatically).
         var totalPosts = await _db.Set<OasPost>().CountAsync();
         var postsWithCadence = totalPosts == 0 ? 0 : await _db.Database.SqlQueryRaw<int>(
-            """select count(distinct post_id)::int as "Value" from oas_routings""").FirstOrDefaultAsync();
+            """select count(distinct post_id)::int as "Value" from oas_routings where tenant_id = {0}""", tenantId).FirstOrDefaultAsync();
 
-        var totalProducts = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_products""").FirstOrDefaultAsync();
-        var namedProducts = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_products where name is not null and name <> ''""").FirstOrDefaultAsync();
+        var totalProducts = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_products where tenant_id = {0}""", tenantId).FirstOrDefaultAsync();
+        var namedProducts = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_products where tenant_id = {0} and name is not null and name <> ''""", tenantId).FirstOrDefaultAsync();
 
-        var totalCauses = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_causes""").FirstOrDefaultAsync();
+        var totalCauses = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_causes where tenant_id = {0}""", tenantId).FirstOrDefaultAsync();
         // v15: this ratio must vary with real data, not a tautological
         // always-100% filter on a required column — count causes that are
         // actually reachable from a declared event_type as the "mapped" set.
-        var mappedCauses = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_causes where event_type is not null""").FirstOrDefaultAsync();
+        var mappedCauses = await _db.Database.SqlQueryRaw<int>("""select count(*)::int as "Value" from oas_causes where tenant_id = {0} and event_type is not null""", tenantId).FirstOrDefaultAsync();
 
-        var activeShifts = await _db.Database.SqlQueryRaw<int>("""select count(distinct code)::int as "Value" from oas_shift_templates where is_active""").FirstOrDefaultAsync();
+        var activeShifts = await _db.Database.SqlQueryRaw<int>("""select count(distinct code)::int as "Value" from oas_shift_templates where tenant_id = {0} and is_active""", tenantId).FirstOrDefaultAsync();
         const int expectedShiftCount = 3; // morning/afternoon/night — configurable ambition, not a magic literal buried in a ratio (v15 fix)
 
         double Ratio(int num, int den) => den == 0 ? 0 : Math.Clamp((double)num / den, 0, 1);

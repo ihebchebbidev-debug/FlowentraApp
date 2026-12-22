@@ -24,7 +24,7 @@ public class OasKpiController : OasControllerBase
     private async Task<(DateOnly from, DateOnly to)> RangeAsync(DateOnly? from, DateOnly? to)
     {
         if (from is not null && to is not null) return (from.Value, to.Value);
-        var today = await _service.GetProductionDayAsync(DateTime.UtcNow);
+        var today = await _service.GetProductionDayAsync(CurrentTenantId, DateTime.UtcNow);
         return (from ?? today, to ?? today);
     }
 

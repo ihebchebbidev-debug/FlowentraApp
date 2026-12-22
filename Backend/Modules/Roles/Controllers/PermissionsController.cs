@@ -25,6 +25,11 @@ namespace MyApi.Modules.Roles.Controllers
             ?? User?.FindFirst("UserId")?.Value
             ?? "system";
 
+        // Only a MainAdminUser (login_type=admin) may change a role's permission set.
+        // Otherwise any authenticated user could grant themselves (via their role) full
+        // permissions and escalate. Reads and permission checks stay open for the UI.
+        private bool IsMainAdmin() => string.Equals(User.FindFirst("login_type")?.Value, "admin", StringComparison.Ordinal);
+
         /// <summary>
         /// Get all permissions for a specific role
         /// </summary>
@@ -52,11 +57,13 @@ namespace MyApi.Modules.Roles.Controllers
         /// </summary>
         [HttpPut("role/{roleId}")]
         public async Task<ActionResult<ApiResponse<RolePermissionsDto>>> UpdateRolePermissions(
-            int roleId, 
+            int roleId,
             [FromBody] UpdateRolePermissionsRequest request)
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var modifiedBy = GetCurrentUserIdentity();
                 var permissions = await _permissionService.UpdateRolePermissionsAsync(roleId, request, modifiedBy);
                 return Ok(ApiResponse<RolePermissionsDto>.SuccessResponse(permissions, "Role permissions updated successfully"));
@@ -82,6 +89,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 if (string.IsNullOrWhiteSpace(request.Module) || string.IsNullOrWhiteSpace(request.Action))
                 {
                     return BadRequest(ApiResponse<object>.ErrorResponse("Module and action are required"));
@@ -110,6 +119,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var success = await _permissionService.DeletePermissionAsync(roleId, module, action);
                 if (!success)
                 {
@@ -181,6 +192,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var modifiedBy = GetCurrentUserIdentity();
                 var success = await _permissionService.GrantAllPermissionsAsync(roleId, modifiedBy);
                 if (!success)
@@ -204,6 +217,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var modifiedBy = GetCurrentUserIdentity();
                 var success = await _permissionService.RevokeAllPermissionsAsync(roleId, modifiedBy);
                 return Ok(ApiResponse<object>.SuccessResponse(null, "All permissions revoked successfully"));
@@ -223,6 +238,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var modifiedBy = GetCurrentUserIdentity();
                 var success = await _permissionService.GrantModulePermissionsAsync(roleId, module, modifiedBy);
                 if (!success)
@@ -246,6 +263,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var modifiedBy = GetCurrentUserIdentity();
                 var success = await _permissionService.RevokeModulePermissionsAsync(roleId, module, modifiedBy);
                 return Ok(ApiResponse<object>.SuccessResponse(null, $"All {module} permissions revoked successfully"));

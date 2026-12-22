@@ -31,11 +31,18 @@ export function AddSaleItemModal({ isOpen, onClose, onAddItem, existingItems }: 
   // Request a large page so the picker isn't limited to the server's default
   // first page — otherwise shops with many articles can't find most of them.
   const { articles: allArticles, isLoading } = useArticles({ limit: 1000 });
-  const priceOf = (item: any) => item?.sellPrice ?? item?.basePrice ?? 0;
+  // The list endpoint (ArticleDto) serializes the price as `salesPrice`, not
+  // `sellPrice`/`basePrice`, so those two alone always read 0 — every catalog
+  // row showed 0.00 and was added at price 0. Keep sellPrice/basePrice first
+  // for any caller that does map them, then fall back to salesPrice.
+  const priceOf = (item: any) => item?.sellPrice ?? item?.salesPrice ?? item?.basePrice ?? 0;
+  // Same field-name mismatch for the identifier: ArticleDto sends articleNumber.
+  const codeOf = (item: any) => item?.sku ?? item?.articleNumber ?? '';
+  const stockOf = (item: any) => item?.stock ?? item?.stockQuantity ?? 0;
 
   const term = searchTerm.toLowerCase();
   const matches = (a: any) =>
-    a.name?.toLowerCase().includes(term) || (a.sku || '').toLowerCase().includes(term);
+    a.name?.toLowerCase().includes(term) || codeOf(a).toLowerCase().includes(term);
   const articles = allArticles.filter((a: any) => a.type !== 'service' && matches(a));
   const services = allArticles.filter((a: any) => a.type === 'service' && matches(a));
 
@@ -158,8 +165,8 @@ export function AddSaleItemModal({ isOpen, onClose, onAddItem, existingItems }: 
                           </div>
                           <div>
                             <p className="font-medium">{article.name}</p>
-                            <p className="text-sm text-muted-foreground">SKU: {article.sku || '—'}</p>
-                            <p className="text-xs text-muted-foreground">Stock: {article.stock ?? 0} units</p>
+                            <p className="text-sm text-muted-foreground">SKU: {codeOf(article) || '—'}</p>
+                            <p className="text-xs text-muted-foreground">Stock: {stockOf(article)} units</p>
                           </div>
                         </div>
                         <div className="text-right">
@@ -191,7 +198,7 @@ export function AddSaleItemModal({ isOpen, onClose, onAddItem, existingItems }: 
                           </div>
                           <div>
                             <p className="font-medium">{service.name}</p>
-                            <p className="text-sm text-muted-foreground">{t('addItemModal.code')}: {service.sku || '—'}</p>
+                            <p className="text-sm text-muted-foreground">{t('addItemModal.code')}: {codeOf(service) || '—'}</p>
                             {service.duration != null && (
                               <p className="text-xs text-muted-foreground">{service.duration} min</p>
                             )}

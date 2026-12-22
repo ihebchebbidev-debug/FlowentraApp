@@ -79,7 +79,7 @@ public class OasEscalationSweepHostedService : BackgroundService
             // events in the same sweep. The first push goes out live, the
             // rest of the burst is coalesced into a single grouped push.
             var groupWindow = TimeSpan.FromSeconds(
-                await OasSettingsReader.GetIntAsync(db, OasSettingKeys.NotificationGroupWindowSeconds, ct));
+                await OasSettingsReader.GetIntAsync(db, tenantId: null, OasSettingKeys.NotificationGroupWindowSeconds, ct));
 
             // The admin console renders a toast for every escalation — a bare
             // {eventId, level} makes that toast unreadable ("an event escalated"),

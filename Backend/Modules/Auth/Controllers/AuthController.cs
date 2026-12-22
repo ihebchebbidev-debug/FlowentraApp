@@ -374,6 +374,26 @@ namespace MyApi.Modules.Auth.Controllers
                         return mail;
                     }
 
+                    // Validate the access token's audience via tokeninfo BEFORE trusting it.
+                    // Google's userinfo endpoint accepts ANY valid Google access token
+                    // regardless of which OAuth client minted it, so without this an
+                    // attacker could mint a token for the victim via their own OAuth app
+                    // and present it here to log in as the victim (token substitution).
+                    // Enforced only when a client id is configured, mirroring the id_token
+                    // path, so keyless/legacy setups are not broken.
+                    var expectedAccessAud = _configuration["OAuth:Google:ClientId"];
+                    if (!string.IsNullOrEmpty(expectedAccessAud))
+                    {
+                        var ti = await http.GetAsync($"https://oauth2.googleapis.com/tokeninfo?access_token={Uri.EscapeDataString(request.AccessToken)}");
+                        if (!ti.IsSuccessStatusCode) return null;
+                        var tij = JsonSerializer.Deserialize<JsonElement>(await ti.Content.ReadAsStringAsync());
+                        var taud = tij.TryGetProperty("aud", out var au) ? au.GetString() : null;
+                        var tazp = tij.TryGetProperty("azp", out var az) ? az.GetString() : null;
+                        if (!string.Equals(taud, expectedAccessAud, StringComparison.Ordinal)
+                            && !string.Equals(tazp, expectedAccessAud, StringComparison.Ordinal))
+                            return null;
+                    }
+
                     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", request.AccessToken);
                     var gr = await http.GetAsync("https://www.googleapis.com/oauth2/v3/userinfo");
                     if (!gr.IsSuccessStatusCode) return null;

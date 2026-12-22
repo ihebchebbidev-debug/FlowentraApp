@@ -14,14 +14,30 @@ namespace MyApi.Modules.OAS.Settings.Services;
 /// </summary>
 public static class OasSettingsReader
 {
-    public static async Task<int> GetIntAsync(DbContext db, string key, CancellationToken ct = default)
+    /// <param name="db">An open context on the tenant's physical OAS database.</param>
+    /// <param name="tenantId">
+    /// The tenant whose setting to read. REQUIRED for any per-tenant read
+    /// (e.g. the KPI shift-day start hour): a physical OAS database holds
+    /// rows for MULTIPLE tenant_ids, and this raw query bypasses EF's global
+    /// tenant filter, so an unscoped read returns an arbitrary tenant's value
+    /// and silently corrupts every downstream figure. Pass <c>null</c> only
+    /// from the DB-wide background sweeps, which run outside any request scope
+    /// with no ambient tenant and deliberately read the database as a whole.
+    /// </param>
+    /// <param name="key">The setting key to read (see <see cref="OasSettingKeys"/>).</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static async Task<int> GetIntAsync(DbContext db, int? tenantId, string key, CancellationToken ct = default)
     {
         var fallback = int.Parse(OasSettingKeys.Defaults[key]);
         try
         {
-            var values = await db.Database
-                .SqlQueryRaw<string>("select value from oas_settings where setting_key = {0} limit 1", key)
-                .ToListAsync(ct);
+            var values = tenantId is null
+                ? await db.Database
+                    .SqlQueryRaw<string>("select value from oas_settings where setting_key = {0} limit 1", key)
+                    .ToListAsync(ct)
+                : await db.Database
+                    .SqlQueryRaw<string>("select value from oas_settings where setting_key = {0} and tenant_id = {1} limit 1", key, tenantId.Value)
+                    .ToListAsync(ct);
             var raw = values.FirstOrDefault();
             if (raw is not null && OasSettingKeys.IsValid(key, raw)) return int.Parse(raw);
         }

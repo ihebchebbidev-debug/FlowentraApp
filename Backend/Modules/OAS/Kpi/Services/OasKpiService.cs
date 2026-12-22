@@ -24,7 +24,7 @@ public interface IOasKpiService
     /// Calendar date of the production day that contains <paramref name="at"/>,
     /// i.e. the UTC instant shifted back by the tenant's ShiftDayStartHour.
     /// </summary>
-    Task<DateOnly> GetProductionDayAsync(DateTime at);
+    Task<DateOnly> GetProductionDayAsync(int tenantId, DateTime at);
 
     Task<OasAndonMessageDto?> GetAndonMessageAsync(int tenantId, Guid? lineId);
     Task<OasAndonMessageDto> SetAndonMessageAsync(int tenantId, Guid? actorId, OasAndonMessageRequestDto request);
@@ -51,7 +51,7 @@ public class OasKpiService : IOasKpiService
 
     public async Task<OasKpiDailyDto> GetDailyAsync(int tenantId, Guid? postId, Guid? lineId, DateOnly from, DateOnly to)
     {
-        var shiftHour = await ShiftStartHourAsync();
+        var shiftHour = await ShiftStartHourAsync(tenantId);
         var (fromTs, toTs) = ToRange(from, to, shiftHour);
 
         // Downtime is the OVERLAP of each stop with the requested window, not
@@ -136,7 +136,7 @@ public class OasKpiService : IOasKpiService
 
     public async Task<IReadOnlyList<OasParetoEntryDto>> GetParetoAsync(int tenantId, Guid? postId, DateOnly from, DateOnly to)
     {
-        var shiftHour = await ShiftStartHourAsync();
+        var shiftHour = await ShiftStartHourAsync(tenantId);
         var (fromTs, toTs) = ToRange(from, to, shiftHour);
         // Same window-overlap rule as GetDailyAsync: the Pareto must add up to
         // the downtime the availability figure is based on, so a stop still
@@ -188,7 +188,7 @@ public class OasKpiService : IOasKpiService
         foreach (var line in lines)
         {
             var daily = await GetDailyAsync(tenantId, postId: null, lineId: line.Id, from, to);
-            var shiftHour = await ShiftStartHourAsync();
+            var shiftHour = await ShiftStartHourAsync(tenantId);
             var (fromTs, toTs) = ToRange(from, to, shiftHour);
             var scrapAgg = await _db.Database.SqlQueryRaw<DeclAgg>(
                 """
@@ -213,7 +213,7 @@ public class OasKpiService : IOasKpiService
 
     public async Task<IReadOnlyList<OasSlaSummaryEntryDto>> GetSlaSummaryAsync(int tenantId, DateOnly from, DateOnly to)
     {
-        var shiftHour = await ShiftStartHourAsync();
+        var shiftHour = await ShiftStartHourAsync(tenantId);
         var (fromTs, toTs) = ToRange(from, to, shiftHour);
         var rows = await _db.Database.SqlQueryRaw<SlaRow>(
             """
@@ -222,6 +222,7 @@ public class OasKpiService : IOasKpiService
                    count(*) filter (where extract(epoch from (coalesce(closed_at, now()) - declared_at)) / 60 <= sla_minutes)::int as "OnTime"
             from oas_events
             where tenant_id = {0} and declared_at >= {1} and declared_at < {2}
+              and status <> 'cancelled'
             group by event_type
             """, tenantId, fromTs, toTs).ToListAsync();
 
@@ -234,7 +235,7 @@ public class OasKpiService : IOasKpiService
 
     public async Task<IReadOnlyList<OasCadenceGapEntryDto>> GetCadenceGapAsync(int tenantId, DateOnly from, DateOnly to)
     {
-        var shiftHour = await ShiftStartHourAsync();
+        var shiftHour = await ShiftStartHourAsync(tenantId);
         var (fromTs, toTs) = ToRange(from, to, shiftHour);
         var posts = await _db.Set<OasPost>().Where(p => p.IsActive).ToListAsync();
         var results = new List<OasCadenceGapEntryDto>();
@@ -311,7 +312,7 @@ public class OasKpiService : IOasKpiService
               and ((ps.started_at - make_interval(hours => {3})) at time zone 'UTC')::date = {2}
             order by ps.started_at desc
             limit 1
-            """, postId, lineId, date, await ShiftStartHourAsync()).FirstOrDefaultAsync();
+            """, postId, lineId, date, await ShiftStartHourAsync(tenantId)).FirstOrDefaultAsync();
 
         return minutes is > 0 ? minutes.Value : DefaultOpeningMin;
     }
@@ -333,7 +334,7 @@ public class OasKpiService : IOasKpiService
     {
         var ids = postIds.ToArray();
         if (ids.Length == 0) return new List<OasPostKpiDailyDto>();
-        var shiftHour = await ShiftStartHourAsync();
+        var shiftHour = await ShiftStartHourAsync(tenantId);
         var (fromTs, toTs) = ToRange(from, to, shiftHour);
 
         // Window-overlap downtime — same rule as GetDailyAsync, so the
@@ -366,16 +367,27 @@ public class OasKpiService : IOasKpiService
         var openings = await LoadOpeningsAsync(ids, fromTs, toTs);
         var cadences = await LoadCadencesAsync(ids);
 
+        // LoadOpeningsAsync returns ONE production day's opening per post, but
+        // the stop/decl aggregates above cover the whole [from, to] window.
+        // Scale the opening by the day count for the availability/performance
+        // math — exactly as GetDailyAsync does — so a multi-day batch doesn't
+        // measure many days of downtime against a single day's opening. The
+        // DTO still reports the per-day OpeningMin for callers to scale.
+        var dayCount = Math.Max(1, to.DayNumber - from.DayNumber + 1);
+
         return ids.Select(id =>
         {
             var stop = stops.GetValueOrDefault(id);
             var decl = decls.GetValueOrDefault(id);
             var cadence = cadences.GetValueOrDefault(id);
+            var openingDay = openings.GetValueOrDefault(id, DefaultOpeningMin);
+            var kpi = Compose(Math.Max(1, openingDay * dayCount), stop?.StopSeconds ?? 0, stop?.StopsCount ?? 0,
+                decl?.Ok ?? 0, decl?.Nok ?? 0, cadence > 0 ? cadence : DefaultCadence, cadence > 0);
+            kpi.OpeningMin = openingDay;
             return new OasPostKpiDailyDto
             {
                 PostId = id,
-                Kpi = Compose(openings.GetValueOrDefault(id, DefaultOpeningMin), stop?.StopSeconds ?? 0, stop?.StopsCount ?? 0,
-                    decl?.Ok ?? 0, decl?.Nok ?? 0, cadence > 0 ? cadence : DefaultCadence, cadence > 0),
+                Kpi = kpi,
             };
         }).ToList();
     }
@@ -384,7 +396,7 @@ public class OasKpiService : IOasKpiService
     {
         var ids = postIds.ToArray();
         if (ids.Length == 0) return new List<OasPostTrendDto>();
-        var shiftHour = await ShiftStartHourAsync();
+        var shiftHour = await ShiftStartHourAsync(tenantId);
         var (fromTs, toTs) = ToRange(from, to, shiftHour);
 
         // Trend keeps its per-production-day bucket (the day the stop was
@@ -523,14 +535,19 @@ public class OasKpiService : IOasKpiService
         => (DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc).AddHours(shiftStartHour),
             DateTime.SpecifyKind(to.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc).AddHours(shiftStartHour));
 
-    public async Task<DateOnly> GetProductionDayAsync(DateTime at)
-        => DateOnly.FromDateTime(at.ToUniversalTime().AddHours(-await ShiftStartHourAsync()));
+    public async Task<DateOnly> GetProductionDayAsync(int tenantId, DateTime at)
+        => DateOnly.FromDateTime(at.ToUniversalTime().AddHours(-await ShiftStartHourAsync(tenantId)));
 
     private int? _shiftStartHour;
 
-    /// <summary>Tenant's configured shift-day start hour (UTC), read once per request scope.</summary>
-    private async Task<int> ShiftStartHourAsync()
-        => _shiftStartHour ??= await OasSettingsReader.GetIntAsync(_db, OasSettingKeys.ShiftDayStartHour);
+    /// <summary>
+    /// The given tenant's configured shift-day start hour (UTC), read once per
+    /// request scope. Scoped to <paramref name="tenantId"/> because a physical
+    /// OAS database holds rows for multiple tenants and the underlying raw read
+    /// bypasses EF's global tenant filter.
+    /// </summary>
+    private async Task<int> ShiftStartHourAsync(int tenantId)
+        => _shiftStartHour ??= await OasSettingsReader.GetIntAsync(_db, tenantId, OasSettingKeys.ShiftDayStartHour);
 
     private sealed class StopAgg { public int StopSeconds { get; set; } public int StopsCount { get; set; } }
     private sealed class DeclAgg { public decimal Ok { get; set; } public decimal Nok { get; set; } }

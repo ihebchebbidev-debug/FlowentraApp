@@ -25,6 +25,12 @@ namespace MyApi.Modules.Roles.Controllers
             ?? User?.FindFirst("UserId")?.Value
             ?? "system";
 
+        // Only a MainAdminUser (login_type=admin, the company owner) may create/modify
+        // roles or assign them. Without this, any authenticated regular user could craft
+        // or self-assign a privileged role and escalate to full tenant control. Reads
+        // stay open so the UI can display roles.
+        private bool IsMainAdmin() => string.Equals(User.FindFirst("login_type")?.Value, "admin", StringComparison.Ordinal);
+
         [HttpGet]
         public async Task<ActionResult<ApiResponse<IEnumerable<RoleDto>>>> GetAllRoles()
         {
@@ -86,6 +92,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 if (string.IsNullOrWhiteSpace(request.Name))
                 {
                     return BadRequest(ApiResponse<object>.ErrorResponse("Role name is required"));
@@ -114,6 +122,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 if (string.IsNullOrWhiteSpace(request.Name))
                 {
                     return BadRequest(ApiResponse<object>.ErrorResponse("Role name is required"));
@@ -145,6 +155,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var success = await _roleService.DeleteRoleAsync(id);
                 if (!success)
                 {
@@ -165,6 +177,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var assignedBy = GetCurrentUserIdentity();
                 var success = await _roleService.AssignRoleToUserAsync(userId, roleId, assignedBy);
                 
@@ -182,6 +196,8 @@ namespace MyApi.Modules.Roles.Controllers
         {
             try
             {
+                if (!IsMainAdmin()) return Forbid();
+
                 var success = await _roleService.RemoveRoleFromUserAsync(userId, roleId);
                 if (!success)
                 {

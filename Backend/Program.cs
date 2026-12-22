@@ -1064,6 +1064,54 @@ END $$;";
                 migrationLogger.LogWarning("⚠️ sales(offer_id) unique index failed (non-fatal): {Error}", soEx.Message);
             }
 
+            // ── Stock-movement idempotency guard ──
+            // StockTransactionService deduplicates physical stock movements with a
+            // read-then-write check, but that check races under concurrency (two
+            // simultaneous sale-close/dispatch-approve calls both see no existing
+            // row and both deduct). The partial UNIQUE index below is the only
+            // thing that makes the guard atomic: the second INSERT fails with a
+            // unique violation, which the service catches and resolves to the
+            // existing transaction. Its columns and value sets MUST stay in lockstep
+            // with the C# guard in StockTransactionService.CreateTransactionAsync.
+            // Skip creation (log a notice) if duplicate movements already exist, so
+            // startup never crashes on historically double-deducted data.
+            try
+            {
+                using var stCmd = probe.CreateCommand();
+                stCmd.CommandText = @"
+DO $$
+DECLARE dup_count INTEGER;
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'stock_transactions') THEN
+        SELECT COUNT(*) INTO dup_count FROM (
+            SELECT article_id, transaction_type, reference_type, reference_id
+            FROM stock_transactions
+            WHERE transaction_type IN ('sale_deduction','remove','return')
+              AND reference_type IN ('sale','dispatch_material')
+              AND reference_id IS NOT NULL AND reference_id <> ''
+            GROUP BY article_id, transaction_type, reference_type, reference_id
+            HAVING COUNT(*) > 1
+        ) d;
+
+        IF dup_count > 0 THEN
+            RAISE NOTICE 'Skipping stock_transactions idempotency index: % duplicate movement group(s) already exist. Reconcile them, then restart.', dup_count;
+        ELSE
+            CREATE UNIQUE INDEX IF NOT EXISTS ""UX_stock_transactions_idempotency""
+                ON stock_transactions(article_id, transaction_type, reference_type, reference_id)
+                WHERE transaction_type IN ('sale_deduction','remove','return')
+                  AND reference_type IN ('sale','dispatch_material')
+                  AND reference_id IS NOT NULL AND reference_id <> '';
+        END IF;
+    END IF;
+END $$;";
+                stCmd.ExecuteNonQuery();
+                migrationLogger.LogInformation("✅ stock_transactions idempotency index verified");
+            }
+            catch (Exception stEx)
+            {
+                migrationLogger.LogWarning("⚠️ stock_transactions idempotency index failed (non-fatal): {Error}", stEx.Message);
+            }
+
             // ── Allow unlimited dispatches per job ──
             // Legacy databases carry a partial unique index that limited a job to one
             // active dispatch. The application supports multiple dispatches per job,

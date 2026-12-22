@@ -2030,8 +2030,13 @@ namespace MyApi.Modules.WorkflowEngine.Services
 
             _logger.LogInformation("Loop node executed: Type={LoopType}, Iterations={Iterations}", loopType, iterations);
 
-            // Store loop metadata in context so downstream nodes can reference it
-            context.Variables[$"{node.Id}_iteration"] = 0;
+            // Store loop metadata in context so downstream nodes can reference it.
+            // Initialize the iteration counter ONLY on first entry: the graph executor
+            // re-queues this loop node each pass and increments the counter, so resetting
+            // it to 0 here every time made the counter oscillate 0→1 and the loop spin
+            // until MaxExecutionSteps (firing the body thousands of times, then failing).
+            if (!context.Variables.ContainsKey($"{node.Id}_iteration"))
+                context.Variables[$"{node.Id}_iteration"] = 0;
             context.Variables[$"{node.Id}_maxIterations"] = iterations;
             context.Variables[$"{node.Id}_loopType"] = loopType;
 

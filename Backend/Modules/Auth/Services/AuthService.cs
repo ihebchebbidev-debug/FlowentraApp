@@ -161,6 +161,21 @@ namespace MyApi.Modules.Auth.Services
 
                 if (user != null && VerifyPassword(loginDto.Password, user.PasswordHash))
                 {
+                    // Same gate as UserLoginAsync: a regular user with no active
+                    // role assigned must not receive a session through the unified
+                    // entry point either, or a de-roled employee keeps full access.
+                    var hasActiveRole = await _context.UserRoles
+                        .AnyAsync(ur => ur.UserId == user.Id && ur.IsActive);
+                    if (!hasActiveRole)
+                    {
+                        _logger.LogWarning("User {Email} attempted to login without any assigned roles", user.Email);
+                        return new AuthResponseDto
+                        {
+                            Success = false,
+                            Message = "Access denied. No role has been assigned to your account. Please contact your administrator."
+                        };
+                    }
+
                     // 2FA gate — issue challenge instead of tokens if user opted in.
                     if (user.TwoFactorEnabled)
                     {

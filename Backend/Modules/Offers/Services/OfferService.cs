@@ -27,6 +27,12 @@ namespace MyApi.Modules.Offers.Services
         // Offers ↔ ServiceOrders modules.
         private readonly IServiceProvider? _serviceProvider;
 
+        // Money is rounded half-away-from-zero everywhere (SaleTotalsCalculator /
+        // DealService / InvoiceService.Round2). Plain Math.Round is banker's
+        // rounding, so an offer line at x.xx5 could round down while the same
+        // figure elsewhere rounded up — keep every money line on one rule.
+        private static decimal Round2(decimal v) => Math.Round(v, 2, MidpointRounding.AwayFromZero);
+
         public OfferService(
             ApplicationDbContext context, 
             ILogger<OfferService> logger,
@@ -257,11 +263,11 @@ namespace MyApi.Modules.Offers.Services
                     // Persist the line total at insert time. It used to stay 0 until the
                     // UI PATCHed the offer, so server-side creators (deal conversion,
                     // imports, workflows) produced offers whose lines totalled nothing.
-                    LineTotal = Math.Max(0, Math.Round(
+                    LineTotal = Math.Max(0, Round2(
                         (itemDto.Quantity * itemDto.UnitPrice)
                         - (string.Equals(itemDto.DiscountType, "fixed", StringComparison.OrdinalIgnoreCase)
                             ? itemDto.Discount
-                            : (itemDto.Quantity * itemDto.UnitPrice) * itemDto.Discount / 100m), 2)),
+                            : (itemDto.Quantity * itemDto.UnitPrice) * itemDto.Discount / 100m))),
                     // Preserve the exact order items were selected/sent in.
                     DisplayOrder = itemDto.DisplayOrder ?? index
                 }).ToList();
@@ -1177,11 +1183,11 @@ namespace MyApi.Modules.Offers.Services
                 InstallationName = itemDto.InstallationName,
                 // Persist the line total at insert time (mirrors CreateOfferAsync).
                 // Otherwise it defaults to 0 until the UI PATCHes the offer.
-                LineTotal = Math.Max(0, Math.Round(
+                LineTotal = Math.Max(0, Round2(
                     (itemDto.Quantity * itemDto.UnitPrice)
                     - (string.Equals(itemDto.DiscountType, "fixed", StringComparison.OrdinalIgnoreCase)
                         ? itemDto.Discount
-                        : (itemDto.Quantity * itemDto.UnitPrice) * itemDto.Discount / 100m), 2)),
+                        : (itemDto.Quantity * itemDto.UnitPrice) * itemDto.Discount / 100m))),
                 DisplayOrder = itemDto.DisplayOrder ?? (nextOrder + 1)
             };
 
@@ -1263,11 +1269,11 @@ namespace MyApi.Modules.Offers.Services
             item.InstallationName = itemDto.InstallationName;
             // Recompute the line total so qty/price/discount edits are reflected
             // (mirrors CreateOfferAsync); otherwise the stale value would persist.
-            item.LineTotal = Math.Max(0, Math.Round(
+            item.LineTotal = Math.Max(0, Round2(
                 (item.Quantity * item.UnitPrice)
                 - (string.Equals(item.DiscountType, "fixed", StringComparison.OrdinalIgnoreCase)
                     ? (item.Discount ?? 0m)
-                    : (item.Quantity * item.UnitPrice) * (item.Discount ?? 0m) / 100m), 2));
+                    : (item.Quantity * item.UnitPrice) * (item.Discount ?? 0m) / 100m)));
 
             await _context.SaveChangesAsync();
 

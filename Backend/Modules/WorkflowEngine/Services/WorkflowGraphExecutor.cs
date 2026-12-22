@@ -529,6 +529,39 @@ namespace MyApi.Modules.WorkflowEngine.Services
             }
         }
 
+        /// <summary>
+        /// Converts a JsonElement (from a persisted Context blob) into plain CLR
+        /// objects: objects → Dictionary&lt;string,object?&gt;, arrays → List&lt;object?&gt;,
+        /// primitives → string/double/bool/null. ResolveVariables expects a real
+        /// Dictionary, not a JsonElement, so restored NodeOutputs must be converted.
+        /// </summary>
+        private static object? JsonElementToClr(JsonElement el)
+        {
+            switch (el.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    var dict = new Dictionary<string, object?>();
+                    foreach (var p in el.EnumerateObject())
+                        dict[p.Name] = JsonElementToClr(p.Value);
+                    return dict;
+                case JsonValueKind.Array:
+                    var list = new List<object?>();
+                    foreach (var item in el.EnumerateArray())
+                        list.Add(JsonElementToClr(item));
+                    return list;
+                case JsonValueKind.String:
+                    return el.GetString();
+                case JsonValueKind.Number:
+                    return el.TryGetInt64(out var l) ? l : el.GetDouble();
+                case JsonValueKind.True:
+                    return true;
+                case JsonValueKind.False:
+                    return false;
+                default:
+                    return null;
+            }
+        }
+
         public async Task<GraphExecutionResult> ResumeAfterNodeAsync(
             int workflowId,
             int executionId,
@@ -552,27 +585,65 @@ namespace MyApi.Modules.WorkflowEngine.Services
             // B4: restore NodeOutputs that PersistContextAsync stashed alongside
             // Variables, so nodes after the pause can resolve {{nodeId.field}}
             // references to outputs produced before the execution paused.
-            if (context.Variables.TryGetValue("__nodeOutputs", out var rawOutputs) && rawOutputs != null)
+            if (context.Variables.TryGetValue("__nodeOutputs", out var rawOutputs)
+                && rawOutputs is JsonElement outputsEl && outputsEl.ValueKind == JsonValueKind.Object)
             {
                 try
                 {
-                    var restored = rawOutputs is JsonElement je
-                        ? JsonSerializer.Deserialize<Dictionary<string, object?>>(je.GetRawText())
-                        : null;
-                    if (restored != null)
-                        foreach (var kv in restored)
-                            context.NodeOutputs[kv.Key] = kv.Value;
+                    // Convert each node's output back to real CLR objects (Dictionary/
+                    // List/primitive). A plain Deserialize leaves nested values as
+                    // JsonElement, which ResolveVariables cannot read (it checks
+                    // `outputs is Dictionary<string,object?>`), so {{nodeId.field}} would
+                    // stay unresolved after a resume — defeating the whole purpose.
+                    foreach (var prop in outputsEl.EnumerateObject())
+                        context.NodeOutputs[prop.Name] = JsonElementToClr(prop.Value);
                 }
                 catch { /* best-effort — a malformed blob must not block the resume */ }
                 context.Variables.Remove("__nodeOutputs");
             }
 
             var edges = ParseEdges(workflow.Edges);
-            var successors = edges
-                .Where(e => e.Source == pausedNodeId)
-                .Select(e => e.Target)
-                .Distinct()
-                .ToList();
+            var outgoing = edges.Where(e => e.Source == pausedNodeId).ToList();
+
+            // If the paused node is an APPROVAL node, follow ONLY the edge(s) matching
+            // the decision, mirroring GetNextNodes. Previously resume took EVERY outgoing
+            // edge, so a rejected (or expired) approval still fired the "approved" branch
+            // — e.g. issuing a refund that was declined. Delay/other pauses keep following
+            // all successors (no branch to choose).
+            var resumeNodes = ParseNodes(workflow.Nodes);
+            var pausedNode = resumeNodes.FirstOrDefault(n => n.Id == pausedNodeId);
+            var isApprovalResume = pausedNode?.Type?.Contains("approval") == true;
+
+            List<string> successors;
+            if (isApprovalResume)
+            {
+                // Resolve the chosen branch: explicit _approval_branch (respond path),
+                // else map approval_result ("approved" → approved; "rejected"/"expired"
+                // → rejected, since expiry is treated as an implicit rejection).
+                var branch = "approved";
+                if (context.Variables.TryGetValue("_approval_branch", out var abRaw) && abRaw is string abs && !string.IsNullOrWhiteSpace(abs))
+                    branch = abs.ToLowerInvariant();
+                else if (context.Variables.TryGetValue("approval_result", out var arRaw) && arRaw is string ars && !string.IsNullOrWhiteSpace(ars))
+                    branch = ars.ToLowerInvariant() == "approved" ? "approved" : "rejected";
+
+                successors = new List<string>();
+                foreach (var e in outgoing)
+                {
+                    var h = e.SourceHandle?.ToLowerInvariant() ?? "";
+                    var l = e.Label?.ToLowerInvariant() ?? "";
+                    if (h == branch || l == branch) successors.Add(e.Target);
+                    else if (branch == "approved" && (h is "yes" or "true" || l is "yes" or "true")) successors.Add(e.Target);
+                    else if (branch == "rejected" && (h is "no" or "false" || l is "no" or "false")) successors.Add(e.Target);
+                }
+                // Fall back to unlabelled edges only (never the opposite branch).
+                if (successors.Count == 0)
+                    successors.AddRange(outgoing.Where(e => string.IsNullOrEmpty(e.SourceHandle) && string.IsNullOrEmpty(e.Label)).Select(e => e.Target));
+                successors = successors.Distinct().ToList();
+            }
+            else
+            {
+                successors = outgoing.Select(e => e.Target).Distinct().ToList();
+            }
 
             if (successors.Count == 0)
             {
