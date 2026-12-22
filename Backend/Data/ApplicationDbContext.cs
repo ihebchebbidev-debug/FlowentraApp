@@ -145,6 +145,9 @@ namespace MyApi.Data
         public DbSet<LookupItem> LookupItems { get; set; }
         public DbSet<Currency> Currencies { get; set; }
 
+        // Payments — durable dedupe for the hourly installment-reminder service
+        public DbSet<MyApi.Modules.Payments.Models.PaymentReminderLog> PaymentReminderLogs { get; set; }
+
         // Offers Module
         public DbSet<Offer> Offers { get; set; }
         public DbSet<OfferItem> OfferItems { get; set; }

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using MyApi.Data;
 using MyApi.Modules.Payments.Services;
+using MyApi.Modules.Payments.Models;
 using MyApi.Modules.Notifications.Services;
 using MyApi.Modules.Notifications.DTOs;
 using MyApi.Modules.EmailAccounts.Services;
@@ -20,7 +21,6 @@ namespace MyApi.Modules.Payments.Services
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<PaymentReminderService> _logger;
         private readonly TimeSpan _checkInterval = TimeSpan.FromHours(1);
-        private readonly HashSet<string> _remindedInstallments = new();
 
         public PaymentReminderService(IServiceProvider serviceProvider, ILogger<PaymentReminderService> logger)
         {
@@ -69,11 +69,6 @@ namespace MyApi.Modules.Payments.Services
         {
             var tenantIds = await ResolveTenantIdsAsync(ct);
 
-            // Purge dedupe keys from previous days once per cycle (not per installment).
-            var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
-            foreach (var old in _remindedInstallments.Where(k => !k.EndsWith(today)).ToList())
-                _remindedInstallments.Remove(old);
-
             foreach (var tenantId in tenantIds)
             {
                 if (ct.IsCancellationRequested) break;
@@ -111,12 +106,27 @@ namespace MyApi.Modules.Payments.Services
             _logger.LogInformation("Found {Count} upcoming installment reminders to process for tenant {TenantId}",
                 upcoming.Count, tenantId);
 
+            // Durable dedupe: one reminder per installment per UTC day, persisted so a
+            // restart/deploy can't replay reminders. The context is already scoped to
+            // this tenant, so the query is implicitly filtered to TenantId.
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
+
             foreach (var inst in upcoming)
             {
-                // Installment ids are only unique within a tenant — key the dedupe cache
-                // by tenant too, otherwise two tenants suppress each other's reminders.
-                var reminderKey = $"{tenantId}_{inst.InstallmentId}_{DateTime.UtcNow:yyyy-MM-dd}";
-                if (_remindedInstallments.Contains(reminderKey))
+                bool already;
+                try
+                {
+                    already = await context.PaymentReminderLogs
+                        .AnyAsync(r => r.InstallmentId == inst.InstallmentId && r.ReminderDay == today, ct);
+                }
+                catch (Exception ex)
+                {
+                    // If the dedupe table is unavailable, skip rather than risk a
+                    // reminder storm — better to miss one cycle than spam customers.
+                    _logger.LogWarning(ex, "Payment-reminder dedupe lookup failed for installment {InstallmentId}; skipping this cycle", inst.InstallmentId);
+                    continue;
+                }
+                if (already)
                     continue;
 
                 try
@@ -161,7 +171,28 @@ namespace MyApi.Modules.Payments.Services
                             emailAccountService, context, inst, title, description);
                     }
 
-                    _remindedInstallments.Add(reminderKey);
+                    // Persist the dedupe record (TenantId auto-stamped from the scoped
+                    // context) so this installment is not reminded again today, even
+                    // across a restart. A concurrent cycle hitting the unique index
+                    // is treated as already-done.
+                    context.PaymentReminderLogs.Add(new PaymentReminderLog
+                    {
+                        InstallmentId = inst.InstallmentId,
+                        EntityType = inst.EntityType ?? string.Empty,
+                        ReminderDay = today,
+                        CreatedAt = DateTime.UtcNow,
+                    });
+                    try
+                    {
+                        await context.SaveChangesAsync(ct);
+                    }
+                    catch (DbUpdateException dbEx)
+                    {
+                        // Unique-index violation from a concurrent cycle — the reminder
+                        // is already recorded; drop our duplicate insert and move on.
+                        context.ChangeTracker.Clear();
+                        _logger.LogDebug(dbEx, "Payment-reminder log already present for installment {InstallmentId} on {Day}", inst.InstallmentId, today);
+                    }
                 }
                 catch (Exception ex)
                 {

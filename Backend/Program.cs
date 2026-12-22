@@ -1225,7 +1225,8 @@ CREATE INDEX IF NOT EXISTS ""IX_OutboundEmailLogs_Tenant_Created""
             // Email Accounts
             "ConnectedEmailAccounts",
             "EmailBlocklistItems",
-            "ModuleScopeSettings"
+            "ModuleScopeSettings",
+            "PaymentReminderLogs"
 
         };
 
@@ -1377,6 +1378,32 @@ CREATE INDEX IF NOT EXISTS ""IX_OutboundEmailLogs_Tenant_Created""
         catch (Exception ex)
         {
             migrationLogger.LogWarning(ex, "⚠️ Could not ensure InvoiceActivities table — invoice activity feed will be unavailable.");
+        }
+
+        // ─── Ensure PaymentReminderLogs table exists (migrations are disabled) ───
+        // Idempotent: durable dedupe for the hourly payment-reminder service. Was
+        // an in-memory HashSet wiped on every restart, so a deploy/crash re-sent
+        // every installment reminder due within 3 days. The unique index is a
+        // backstop against concurrent cycles.
+        try
+        {
+            context.Database.ExecuteSqlRaw(@"
+                CREATE TABLE IF NOT EXISTS ""PaymentReminderLogs"" (
+                    ""Id""            SERIAL       PRIMARY KEY,
+                    ""TenantId""      INTEGER      NOT NULL DEFAULT 0,
+                    ""InstallmentId"" VARCHAR(64)  NOT NULL,
+                    ""EntityType""    VARCHAR(20)  NOT NULL DEFAULT '',
+                    ""ReminderDay""   VARCHAR(10)  NOT NULL,
+                    ""CreatedAt""     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ""UX_PaymentReminderLogs_Tenant_Installment_Day""
+                    ON ""PaymentReminderLogs"" (""TenantId"", ""InstallmentId"", ""ReminderDay"");
+            ");
+            migrationLogger.LogInformation("✅ PaymentReminderLogs table ensured (idempotent).");
+        }
+        catch (Exception ex)
+        {
+            migrationLogger.LogWarning(ex, "⚠️ Could not ensure PaymentReminderLogs table — reminder dedupe falls back to best-effort.");
         }
     }
     catch (Exception ex)
