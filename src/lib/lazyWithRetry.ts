@@ -93,9 +93,12 @@ async function loadWithRetry<T>(factory: () => Promise<T>): Promise<T> {
     if (!isChunkError(err)) throw err;
 
     // Offline: the chunk simply isn't reachable and a reload can't recover it.
-    // Throw so the nearest error boundary renders a graceful offline state;
-    // React.lazy will re-run this factory on a later render (e.g. after the user
-    // reconnects and the boundary resets), so it is not permanently stuck.
+    // Throw so the nearest error boundary renders a graceful offline state
+    // instead of reloading into a blank page. React.lazy caches this rejection,
+    // so recovery happens when the user reconnects: the boundary's 'online'
+    // handler clears the error, the cached rejection re-throws while online, and
+    // the boundary's chunk-error path then does a single reload to fetch a fresh
+    // page (and fresh lazy instances).
     if (isOffline()) throw err;
 
     // Retry once (Vite often serves the new chunk on the second attempt).

@@ -2,7 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import React, { useEffect, Suspense } from "react";
 import Login from "./modules/auth/pages/Login";
 import UserLogin from "./modules/auth/pages/UserLogin";
@@ -86,7 +86,7 @@ const GlobalErrorTracker: React.FC<{ children: React.ReactNode }> = ({ children 
 };
 
 // Enhanced App Error Boundary with logging
-class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean; errorId: string | null }> {
+class AppErrorBoundary extends React.Component<{ children: React.ReactNode; resetKey?: string }, { hasError: boolean; errorId: string | null }> {
   constructor(props: any) {
     super(props);
     this.state = { hasError: false, errorId: null };
@@ -111,6 +111,15 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 
   componentWillUnmount() {
     window.removeEventListener('online', this.handleOnline);
+  }
+
+  // Clear a stale error when the route changes (e.g. the user pressed "Go back"):
+  // without this the boundary keeps showing the error card on the new, working
+  // page because its state never resets on navigation.
+  componentDidUpdate(prevProps: { resetKey?: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, errorId: null });
+    }
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
@@ -266,6 +275,13 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
   }
 }
 
+// Supplies the current pathname so the boundary can reset itself on navigation.
+// Must be rendered inside <BrowserRouter>.
+function AppErrorBoundaryWithReset({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  return <AppErrorBoundary resetKey={location.pathname}>{children}</AppErrorBoundary>;
+}
+
 const App = () => {
   // Set dynamic document title based on tenant subdomain
 
@@ -398,7 +414,7 @@ const App = () => {
                 <OfflineSyncLoadingOverlay />
                 
                 <ScrollToTop />
-                <AppErrorBoundary>
+                <AppErrorBoundaryWithReset>
                   <Suspense fallback={<AppLoader />}>
                    <Routes>
                      <Route path="/" element={<Login />} />
@@ -447,7 +463,7 @@ const App = () => {
                     <Route path="*" element={<NotFound />} />
                   </Routes>
                   </Suspense>
-                </AppErrorBoundary>
+                </AppErrorBoundaryWithReset>
               </BrowserRouter>
             </TooltipProvider>
           </TenantMapProvider>
