@@ -92,18 +92,38 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
     this.state = { hasError: false, errorId: null };
   }
   
-  static getDerivedStateFromError() { 
-    return { hasError: true }; 
+  static getDerivedStateFromError() {
+    return { hasError: true };
   }
-  
+
+  // When connectivity returns, clear the error so React re-attempts any lazy
+  // imports that failed while offline — no manual reload needed.
+  private handleOnline = () => {
+    if (this.state.hasError) {
+      this.setState({ hasError: false, errorId: null });
+      try { sessionStorage.removeItem('app-chunk-reload'); } catch { /* ignore */ }
+    }
+  };
+
+  componentDidMount() {
+    window.addEventListener('online', this.handleOnline);
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener('online', this.handleOnline);
+  }
+
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     const errorId = `APP-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
     this.setState({ errorId });
 
-    // Detect chunk load errors and auto-reload once
+    // Detect chunk load errors and auto-reload once — but NEVER while offline:
+    // there is no service worker to serve the shell, so an offline reload would
+    // fetch index.html/chunks over a dead network and leave a blank page.
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
     const msg = error.message?.toLowerCase() || '';
-    const isChunk = msg.includes('dynamically imported module') || msg.includes('loading chunk') || msg.includes('error loading') || error.name === 'ChunkLoadError';
-    if (isChunk) {
+    const isChunk = msg.includes('dynamically imported module') || msg.includes('loading chunk') || msg.includes('error loading') || msg.includes('offline: chunk unavailable') || error.name === 'ChunkLoadError';
+    if (isChunk && !offline) {
       const key = 'app-chunk-reload';
       if (!sessionStorage.getItem(key)) {
         sessionStorage.setItem(key, '1');
@@ -112,7 +132,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
       }
       sessionStorage.removeItem(key);
     }
-    
+
     // Log to backend
     logger.error(
       `Application crashed: ${error.message}`,
@@ -144,6 +164,44 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
   
   render() {
     if (this.state.hasError) {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (offline) {
+        return (
+          <div className="min-h-screen flex items-center justify-center p-6 bg-background">
+            <div className="max-w-lg w-full bg-card border border-border rounded-2xl p-10 shadow-lg">
+              <div className="flex flex-col items-center gap-6 text-center">
+                <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center">
+                  <svg className="w-8 h-8 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M18.364 5.636a9 9 0 010 12.728M5.636 18.364a9 9 0 010-12.728M12 12h.01M3 3l18 18" />
+                  </svg>
+                </div>
+                <div className="space-y-3">
+                  <h2 className="text-2xl font-semibold text-foreground tracking-tight">You're offline</h2>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    This part of the app hasn't been loaded yet and needs an internet
+                    connection to open. It will load automatically once you're back online —
+                    or you can go back to a page you already have open.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
+                  <button
+                    onClick={() => { this.setState({ hasError: false, errorId: null }); }}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors font-medium"
+                  >
+                    Try again
+                  </button>
+                  <button
+                    onClick={() => { if (window.history.length > 1) window.history.back(); }}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-secondary text-secondary-foreground rounded-md hover:bg-secondary/80 transition-colors font-medium"
+                  >
+                    Go back
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="min-h-screen flex items-center justify-center p-6 bg-background">
           <div className="max-w-lg w-full bg-card border border-border rounded-2xl p-10 shadow-lg">

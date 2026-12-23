@@ -41,7 +41,19 @@ function recentlyReloaded(): boolean {
   }
 }
 
+function isOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 async function hardReload(): Promise<never> {
+  // Never reload while offline: there is no service worker to serve the shell,
+  // so a reload would fetch index.html/chunks over a dead network and leave a
+  // blank white page. Surfacing the error lets the boundary show a graceful
+  // "needs connection" state and recover when the user is back online.
+  if (isOffline()) {
+    throw new Error('offline: chunk unavailable (reload suppressed)');
+  }
+
   try {
     sessionStorage.setItem(RELOAD_FLAG_KEY, String(Date.now()));
   } catch {
@@ -79,6 +91,12 @@ async function loadWithRetry<T>(factory: () => Promise<T>): Promise<T> {
     return mod;
   } catch (err) {
     if (!isChunkError(err)) throw err;
+
+    // Offline: the chunk simply isn't reachable and a reload can't recover it.
+    // Throw so the nearest error boundary renders a graceful offline state;
+    // React.lazy will re-run this factory on a later render (e.g. after the user
+    // reconnects and the boundary resets), so it is not permanently stuck.
+    if (isOffline()) throw err;
 
     // Retry once (Vite often serves the new chunk on the second attempt).
     try {
