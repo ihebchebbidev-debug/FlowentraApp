@@ -35,7 +35,8 @@ export function useArticleDetail(id?: string) {
 
   const derived = useMemo(() => {
     if (!article) return { stockPercentage: 0, isLowStock: false, margin: 0, marginPercentage: "0" };
-    const stockPercentage = (article.stock / (article as any).maxStock) * 100;
+    const maxStock = Number((article as any).maxStock);
+    const stockPercentage = maxStock > 0 ? (article.stock / maxStock) * 100 : 0;
     const isLowStock = article.stock <= (article as any).minStock;
     const margin = article.sellPrice - article.price;
     const marginPercentage = (((margin / article.price) * 100) || 0).toFixed(1);

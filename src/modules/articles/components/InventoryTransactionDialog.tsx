@@ -177,7 +177,7 @@ export function InventoryTransactionDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="submit" disabled={isSubmitting || !formData.quantity || formData.quantity <= 0}>
               {isSubmitting ? 'Recording...' : 'Record Transaction'}
             </Button>
           </DialogFooter>

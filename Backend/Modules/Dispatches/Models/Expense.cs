@@ -74,5 +74,17 @@ namespace MyApi.Modules.Dispatches.Models
         [Column("OverrunReason")]
         [MaxLength(500)]
         public string? OverrunReason { get; set; }
+
+        // Approval state (mirrors MaterialUsage). The approve-expense endpoint used to
+        // be a silent no-op because the entity had no approval columns. These are
+        // provisioned additively at startup by DatabaseSchemaSynchronizer.
+        [Column("ApprovalStatus")]
+        public string ApprovalStatus { get; set; } = "pending"; // pending | approved
+
+        [Column("ApprovedBy")]
+        public string? ApprovedBy { get; set; }
+
+        [Column("ApprovedAt")]
+        public DateTime? ApprovedAt { get; set; }
     }
 }

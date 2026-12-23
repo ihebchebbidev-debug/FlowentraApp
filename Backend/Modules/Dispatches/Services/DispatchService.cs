@@ -2403,7 +2403,7 @@ namespace MyApi.Modules.Dispatches.Services
                 Currency = exp.Currency,
                 Description = exp.Description,
                 Date = exp.ExpenseDate,
-                Status = "pending", 
+                Status = exp.ApprovalStatus,
                 CreatedAt = exp.CreatedDate,
                 OverrunFlag = exp.OverrunFlag,
                 OverrunReason = exp.OverrunReason,
@@ -2424,7 +2424,7 @@ namespace MyApi.Modules.Dispatches.Services
                 Currency = e.Currency,
                 Description = e.Description,
                 Date = e.ExpenseDate,
-                Status = "pending", 
+                Status = e.ApprovalStatus,
                 CreatedAt = e.CreatedDate,
                 OverrunFlag = e.OverrunFlag,
                 OverrunReason = e.OverrunReason,
@@ -2435,7 +2435,14 @@ namespace MyApi.Modules.Dispatches.Services
         {
             var exp = await _db.DispatchExpenses.FirstOrDefaultAsync(e => e.Id == expenseId && e.DispatchId == dispatchId);
             if (exp == null) throw new KeyNotFoundException("Expense not found");
+            // Record the approval. This method previously saved nothing (no-op), so the
+            // endpoint returned 200 while the expense stayed "pending" forever.
+            exp.ApprovalStatus = "approved";
+            exp.ApprovedBy = string.IsNullOrWhiteSpace(dto?.ApprovedBy) ? userId : dto.ApprovedBy;
+            exp.ApprovedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+            // Keep the owning job's rollup fresh, mirroring every other expense mutation.
+            await RecalculateServiceOrderJobRollupAsync(exp.ServiceOrderJobId);
         }
 
         public async Task<ExpenseDto> UpdateExpenseAsync(int dispatchId, int expenseId, UpdateExpenseDto dto, string userId)
@@ -2467,8 +2474,8 @@ namespace MyApi.Modules.Dispatches.Services
                 Currency = exp.Currency,
                 Description = exp.Description,
                 Date = exp.ExpenseDate,
-                Status = "pending", 
-                CreatedAt = exp.CreatedDate 
+                Status = exp.ApprovalStatus,
+                CreatedAt = exp.CreatedDate
             };
         }
 

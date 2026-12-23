@@ -146,7 +146,7 @@ export function ContactForm({ open, onOpenChange, onSubmit, contact, isLoading }
         categorieContribuable:
           formData.categorieContribuable || (formData.type === 'company' ? 'PM' : 'PP'),
         isResident: formData.isResident === 'true',
-        idTaxpayerType: formData.idTaxpayerType ? parseInt(formData.idTaxpayerType, 10) : null,
+        idTaxpayerType: parseInt(formData.idTaxpayerType || '1', 10),
         paysCode: formData.paysCode.trim().toUpperCase() || 'TN',
         autreIdentifiantFiscal: formData.autreIdentifiantFiscal.trim() || null,
         latitude: formData.latitude ? parseFloat(formData.latitude) : null,
