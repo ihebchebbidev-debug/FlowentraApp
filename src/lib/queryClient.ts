@@ -113,7 +113,11 @@ const queryClientConfig: QueryClientConfig = {
       retryDelay: retryConfig.retryDelay,
       
       // Refetch behavior
-      refetchOnWindowFocus: 'always', // Refetch when user returns to tab
+      // `true` (not 'always'): refetch on focus only when data is stale, so the
+      // per-tier staleTime values above are honored. 'always' refetched every
+      // active query on every tab focus even when data was seconds old, which
+      // hammered the backend with redundant requests on each alt-tab.
+      refetchOnWindowFocus: true, // Refetch stale data when user returns to tab
       refetchOnReconnect: true, // Refetch when network reconnects
       refetchOnMount: true, // Refetch when component mounts if data is stale
       
