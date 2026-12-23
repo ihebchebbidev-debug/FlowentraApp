@@ -189,8 +189,8 @@
   },
   "transfer": {
     "title": "Transférer l'Article",
-    "success": "Transfert Initié",
-    "success_message": "{{quantity}} unités de {{name}} transférées avec succès.",
+    "success": "Article déplacé",
+    "success_message": "{{name}} déplacé vers {{location}} avec succès.",
     "error": "Échec du Transfert",
     "error_message": "Impossible de compléter le transfert. Veuillez réessayer.",
     "quantity_label": "Quantité à Transférer",

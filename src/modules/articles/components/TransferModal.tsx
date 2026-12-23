@@ -61,7 +61,7 @@ export function TransferModal({ isOpen, onClose, article }: TransferModalProps) 
 
       toast({
         title: t('transfer.success'),
-        description: t('transfer.success_message', { quantity: destination?.name ?? '', name: article.name }),
+        description: t('transfer.success_message', { name: article.name, location: destination?.name ?? '' }),
       });
 
       // Reset form and close modal

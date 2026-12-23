@@ -189,8 +189,8 @@
   },
   "transfer": {
     "title": "Transfer Article",
-    "success": "Transfer Initiated",
-    "success_message": "{{quantity}} units of {{name}} transferred successfully.",
+    "success": "Article Moved",
+    "success_message": "{{name}} moved to {{location}} successfully.",
     "error": "Transfer Failed",
     "error_message": "Could not complete the transfer. Please try again.",
     "quantity_label": "Quantity to Transfer",
