@@ -811,6 +811,11 @@ namespace MyApi.Modules.Invoices.Services
                 newValue: "paid");
             await LogSaleActivityAsync(invoice.SaleId, "invoice_marked_paid", userId,
                 $"Invoice {InvoiceLabel(invoice)} marked as paid. Memo: {memo}");
+            // Re-sync the parent sale's invoicing state, exactly as Post/Void/Reopen do.
+            // Without this, a sale fully billed by this single invoice stays stuck at
+            // "partially_invoiced" (never promoted to "invoiced") until some unrelated
+            // payment event fires, and the fully-invoiced service-order cascade never runs.
+            if (invoice.SaleId.HasValue) await SyncSaleInvoiceStateAsync(invoice.SaleId.Value);
             return await EnrichAsync(invoice);
         }
 

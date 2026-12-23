@@ -3286,16 +3286,23 @@ namespace MyApi.Modules.WorkflowEngine.Services
             }
 
             var oldStage = deal.Stage;
-            deal.Stage = newStatus;
+            // Canonicalise to the lowercase stage the rest of the app matches on. A raw
+            // label like "Won" stored verbatim matches none of the "won"/"lost"/open
+            // stats filters (DealService.GetStats), so the deal would silently vanish
+            // from Won/Open/Lost counts, win-rate and the pipeline value.
+            var normalizedStage = (newStatus ?? string.Empty).Trim().ToLowerInvariant();
+            deal.Stage = normalizedStage;
             deal.ModifiedDate = DateTime.UtcNow;
             deal.ModifiedBy = userId;
             deal.LastActivity = DateTime.UtcNow;
 
-            // Mirror the UI's close behaviour: stamp the close date on terminal stages.
-            var lower = newStatus.ToLower();
-            if ((lower == "won" || lower == "lost") && deal.ActualCloseDate == null)
+            // Mirror the API path: terminal stages stamp the close date AND pin the
+            // forecast probability (won = 100%, lost = 0%), so an automated move to a
+            // terminal stage never leaves a stale probability skewing the pipeline.
+            if (normalizedStage == "won" || normalizedStage == "lost")
             {
-                deal.ActualCloseDate = DateTime.UtcNow;
+                if (deal.ActualCloseDate == null) deal.ActualCloseDate = DateTime.UtcNow;
+                deal.Probability = normalizedStage == "won" ? 100 : 0;
             }
 
             await _db.SaveChangesAsync();

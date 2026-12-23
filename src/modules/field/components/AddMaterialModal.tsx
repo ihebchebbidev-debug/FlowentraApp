@@ -82,12 +82,19 @@ export function AddMaterialModal({
   // Helper to get price from various backend naming conventions
   const getMaterialPrice = (article: Article | undefined): number => {
     if (!article) return 0;
-    return article.sellPrice || 
-           (article as any).salesPrice || 
-           article.costPrice || 
-           (article as any).purchasePrice ||
-           article.basePrice || 
-           0;
+    // Use the first price that is an actual number — including 0 (a free/promo
+    // material). A plain `||` chain treated a legitimate 0 sell price as "missing"
+    // and fell through to cost/base price, prefilling the wrong unit price.
+    const pick = (v: any): number | undefined =>
+      typeof v === 'number' && !Number.isNaN(v) ? v : undefined;
+    return (
+      pick(article.sellPrice) ??
+      pick((article as any).salesPrice) ??
+      pick(article.costPrice) ??
+      pick((article as any).purchasePrice) ??
+      pick(article.basePrice) ??
+      0
+    );
   };
 
   const [selectedUnit, setSelectedUnit] = useState<string>('piece');
@@ -152,13 +159,8 @@ export function AddMaterialModal({
   const handleMaterialChange = (articleId: string) => {
     const selected = materialArticles.find(article => article.id === articleId);
     if (selected) {
-      // Get price from sellPrice, salesPrice (backend naming), costPrice, purchasePrice, or basePrice
-      const price = selected.sellPrice || 
-                    (selected as any).salesPrice || 
-                    selected.costPrice || 
-                    (selected as any).purchasePrice ||
-                    selected.basePrice || 
-                    0;
+      // Null-aware price pick (see getMaterialPrice): a 0 sell price is valid.
+      const price = getMaterialPrice(selected);
       const unit = selected.unit || 'piece';
       setSelectedUnit(unit);
       setFormData({

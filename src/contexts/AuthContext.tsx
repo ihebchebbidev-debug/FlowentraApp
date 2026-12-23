@@ -216,7 +216,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         try {
           const refreshResult = await authService.refreshToken();
           if (refreshResult?.user) {
-            setUser(refreshResult.user);
+            // Merge with stored data and persist, matching initAuth — the refresh
+            // endpoint may omit fields (profilePictureUrl, companyWebsite, …); a raw
+            // setUser(refreshResult.user) blanked them until the next full reload.
+            const storedUser = authService.getCurrentUserFromStorage();
+            const merged = { ...storedUser, ...refreshResult.user };
+            authService.saveUserToStoragePublic(merged);
+            setUser(merged);
           } else {
             // Refresh failed, logout
             await logout();

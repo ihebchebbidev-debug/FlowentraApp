@@ -134,6 +134,11 @@ export default function DispatchJobDetail() {
 
       // Fetch dispatch details
       const dispatchData = await dispatchesApi.getById(dispatchId);
+      // Tracks whether the rich installation (from the linked job) was set, so the
+      // siteAddress fallback below never clobbers it. Reading the `installation`
+      // state there was always stale (this callback closes over its initial null),
+      // so the fallback fired every time and dropped model/serial from the card + PDF.
+      let installationSet = false;
 
       // Map API response to component type
       const mappedDispatch: ServiceOrderDispatch = {
@@ -285,6 +290,7 @@ export default function DispatchJobDetail() {
                     type: installationData.type,
                     status: installationData.status
                   });
+                  installationSet = true;
                 } catch (installError) {
                   console.error('Failed to fetch installation:', installError);
                   toast.error('Could not load linked installation — some details may be missing.');
@@ -302,7 +308,7 @@ export default function DispatchJobDetail() {
       setTimeEntries(timeData);
 
       // Set installation from site address (fallback)
-      if (dispatchData.siteAddress && !installation) {
+      if (dispatchData.siteAddress && !installationSet) {
         setInstallation({
           location: dispatchData.siteAddress
         });

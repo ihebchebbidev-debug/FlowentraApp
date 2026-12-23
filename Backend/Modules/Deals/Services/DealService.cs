@@ -443,6 +443,15 @@ namespace MyApi.Modules.Deals.Services
             if (dto.ProjectId.HasValue) deal.ProjectId = dto.ProjectId.Value;
             if (newStage != null) deal.Stage = newStage;
             if (dto.Probability.HasValue) deal.Probability = Math.Clamp(dto.Probability.Value, 0, 100);
+            // Terminal stages pin the forecast probability even when the stage is NOT
+            // changing in this request (a probability-only edit, or a full-form save of
+            // an already won/lost deal that round-trips the old stage). The stage-change
+            // block further down also pins, but it only runs on an actual transition, so
+            // without this an edit could store e.g. "won @ 60%" and silently skew the
+            // weighted pipeline / win-rate analytics. Reopens set a non-terminal stage
+            // above first, so this correctly leaves them to the stage-change block.
+            if (deal.Stage == "won") deal.Probability = 100;
+            else if (deal.Stage == "lost") deal.Probability = 0;
             // Line items are the source of truth for the value whenever the deal has any.
             // A header-only PATCH (kanban drag, inline stage change) used to overwrite the
             // item-derived total with a stale number, leaving the deal's value out of sync

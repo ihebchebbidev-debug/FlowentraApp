@@ -187,7 +187,10 @@ export default function EditGoodsReceiptPage() {
     setSaving(true);
     try {
       await goodsReceiptService.update(id, {
-        receiptDate: receiptDate || undefined,
+        // Match the create path: send a UTC ISO instant so Npgsql stores it in
+        // `timestamp with time zone` without a local-midnight round-trip shifting
+        // the day for non-UTC users. A bare 'YYYY-MM-DD' is parsed as unspecified.
+        receiptDate: receiptDate ? new Date(`${receiptDate}T00:00:00Z`).toISOString() : undefined,
         deliveryNoteRef: deliveryNoteRef || undefined,
         notes: notes || undefined,
         items: rows.map(r => ({

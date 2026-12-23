@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,9 @@ export default function EditContact() {
   const { canUpdate, isMainAdmin, isLoading: permissionsLoading } = usePermissions();
   const [activeTab, setActiveTab] = useState("basic");
   const [tags, setTags] = useState<string[]>([]);
+  // Tags originally on the contact, captured at load so save persists only the diff
+  // (the edit form holds tags as plain names).
+  const originalTagsRef = useRef<string[]>([]);
   const [newTag, setNewTag] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -92,7 +95,9 @@ export default function EditContact() {
         
         // Handle tags - API may return as tags or empty array
         const contactTags = contactData.tags || [];
-        setTags(contactTags.map((tag: any) => typeof tag === 'string' ? tag : tag.name));
+        const tagNames = contactTags.map((tag: any) => typeof tag === 'string' ? tag : tag.name);
+        setTags(tagNames);
+        originalTagsRef.current = tagNames;
       } catch (error) {
         console.error('[EditContact] Failed to load contact:', error);
         toast({
@@ -160,6 +165,33 @@ export default function EditContact() {
         address: formData.address || undefined,
         favorite: formData.favorite
       });
+
+      // Persist tag changes (the form keeps tags as names). updateContact does not
+      // touch tags, so diff against the set loaded for this contact and assign/remove
+      // via the tag API — mirroring useContactDetail.handleAddTag.
+      try {
+        const lc = (s: string) => s.trim().toLowerCase();
+        const current = tags;
+        const original = originalTagsRef.current;
+        const added = current.filter(tg => !original.some(o => lc(o) === lc(tg)));
+        const removed = original.filter(o => !current.some(tg => lc(tg) === lc(o)));
+        if (added.length || removed.length) {
+          const cid = parseInt(id!);
+          const allTags = await contactTagsApi.getAll();
+          for (const name of added) {
+            let target = (allTags || []).find((x: any) => lc(x?.name ?? '') === lc(name));
+            if (!target) target = await contactTagsApi.create({ name: name.trim() });
+            if (target?.id != null) await contactsApi.assignTag(cid, Number(target.id));
+          }
+          for (const name of removed) {
+            const target = (allTags || []).find((x: any) => lc(x?.name ?? '') === lc(name));
+            if (target?.id != null) await contactsApi.removeTag(cid, Number(target.id));
+          }
+          originalTagsRef.current = current;
+        }
+      } catch (tagErr) {
+        console.error('[EditContact] Failed to sync contact tags:', tagErr);
+      }
 
       toast({
         title: tContacts('editPage.update_success'),

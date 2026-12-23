@@ -91,9 +91,11 @@ export function DispatchTimeExpensesTab({
     if (preselectedJobId != null && dispatchJobs.some(j => j.id === preselectedJobId)) return preselectedJobId;
     return dispatchJobs[0]?.id ?? null;
   };
-  // Allow adding time/expenses while the dispatch is in progress OR after it's completed
-  // (late entries / corrections). Only truly closed or cancelled dispatches are locked.
-  const canAddEntries = ['in_progress', 'completed'].includes(dispatchStatus || '');
+  // Allow adding time/expenses once the technician is on site or working, OR after
+  // it's completed (late entries / corrections). Only truly closed or cancelled
+  // dispatches are locked. 'on_site' was previously omitted, so a tech who marked
+  // "On Site" could not log any time/expenses until moving to "In Progress".
+  const canAddEntries = ['on_site', 'in_progress', 'completed'].includes(dispatchStatus || '');
   const isClosedStatus = ['closed', 'cancelled'].includes(dispatchStatus || '');
   const { t } = useTranslation('job-detail');
   const location = useLocation();

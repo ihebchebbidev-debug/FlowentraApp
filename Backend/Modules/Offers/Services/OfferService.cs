@@ -448,7 +448,28 @@ namespace MyApi.Modules.Offers.Services
                 try
                 {
                     var sale = await _context.Sales.Include(s => s.Items).FirstOrDefaultAsync(s => s.Id == linkedSaleId);
-                    if (sale != null)
+                    // A finalized or invoiced sale is locked — mirrors SaleService.GuardSaleNotFinalizedAsync /
+                    // GuardSaleNotInvoicedAsync. Re-syncing its lines and totals from a later offer edit would
+                    // move the payable GrandTotal, desync posted-invoice lines with no resync path, and leave
+                    // stock already deducted at close unadjusted. When locked, skip the sync and record why.
+                    var finalizedSaleStatuses = new[] { "closed", "won", "completed", "cancelled", "lost" };
+                    var saleLocked = sale != null && (
+                        (!string.IsNullOrEmpty(sale.Status) && finalizedSaleStatuses.Contains(sale.Status!.ToLowerInvariant()))
+                        || await _context.Set<MyApi.Modules.Invoices.Models.Invoice>()
+                               .AnyAsync(inv => !inv.IsDeleted && inv.SaleId == sale.Id && inv.Status != "void"));
+                    if (sale != null && saleLocked)
+                    {
+                        _context.SaleActivities.Add(new MyApi.Modules.Sales.Models.SaleActivity
+                        {
+                            SaleId = sale.Id,
+                            Type = "updated",
+                            Description = $"Offer #{offer.OfferNumber} was edited, but this sale is locked (finalized or invoiced); its lines and totals were left unchanged.",
+                            CreatedAt = DateTime.UtcNow,
+                            CreatedByName = userId
+                        });
+                        await _context.SaveChangesAsync();
+                    }
+                    else if (sale != null)
                     {
                         // Sync core fields
                         sale.Title = offer.Title;

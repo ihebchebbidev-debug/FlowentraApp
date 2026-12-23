@@ -382,6 +382,7 @@ if (data.validUntil !== undefined) {
           if (data.taxes !== undefined) saleUpdateRequest.taxes = data.taxes;
           if (data.taxType !== undefined) saleUpdateRequest.taxType = data.taxType;
           if (data.discount !== undefined) saleUpdateRequest.discount = data.discount;
+          if (data.discountType !== undefined) saleUpdateRequest.discountType = data.discountType;
           if (data.totalAmount !== undefined) saleUpdateRequest.amount = data.totalAmount;
           if (data.fiscalStamp !== undefined) saleUpdateRequest.fiscalStamp = data.fiscalStamp;
           
@@ -413,6 +414,10 @@ if (data.validUntil !== undefined) {
                 quantity: item.quantity,
                 unitPrice: item.unitPrice,
                 discount: item.discount,
+                // Carry the discount type across: without it a FIXED per-line
+                // discount defaulted to 'percentage' on the synced sale, turning
+                // e.g. "50 off" into "50% off" and corrupting the sale total.
+                discountType: item.discountType,
                 installationId: item.installationId ? String(item.installationId) : undefined,
                 installationName: item.installationName,
               });

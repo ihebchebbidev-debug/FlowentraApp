@@ -45,7 +45,7 @@ export function ArticlesList() {
   };
 
   const handleEditArticle = (article: any) => {
-    navigate(`/dashboard/articles/edit/${article.id}`);
+    navigate(`/dashboard/articles/${article.id}/edit`);
   };
 
   const handleTransferArticle = (article: any) => {

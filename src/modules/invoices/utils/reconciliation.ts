@@ -348,7 +348,7 @@ export function reconcileSaleInvoices(input: {
     if (live && grandTotal <= 0) {
       f.push(finding('invoice_zero_total', 'error', 'Invoice total is zero.', {}, inv.id));
     }
-    if (differs(num(inv.amountPaid) + num(inv.amountDue), grandTotal, tolerance) && inv.status !== 'void') {
+    if (differs(num(inv.amountPaid) + num(inv.amountDue), grandTotal, tolerance) && String(inv.status ?? '').toLowerCase() !== 'void') {
       f.push(
         finding('invoice_payment_mismatch', 'error', 'Paid + due does not equal the invoice total.', {
           paid: round2(num(inv.amountPaid)),

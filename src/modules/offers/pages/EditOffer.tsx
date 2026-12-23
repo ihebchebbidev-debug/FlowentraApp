@@ -335,6 +335,7 @@ export function EditOffer() {
         contactEmail: data.contactEmail,
         contactPhone: data.contactPhone,
         contactAddress: data.contactAddress,
+        contactPosition: data.contactPosition,
         amount: itemsTotal > 0 ? itemsTotal : data.amount,
         currency: data.currency as 'USD' | 'EUR' | 'GBP' | 'TND',
         status: data.status as Offer['status'],
