@@ -297,7 +297,10 @@ namespace MyApi.Modules.Projects.Services
                     Description = source.Description,
                     RelatedEntityType = source.RelatedEntityType,
                     RelatedEntityId = source.RelatedEntityId,
-                    Status = source.Status,
+                    // A generated occurrence is a fresh, actionable task. Never inherit the
+                    // template's Status — otherwise, once the template is marked completed,
+                    // every future occurrence would be born "completed".
+                    Status = "open",
                     TaskType = source.TaskType,
                     AssignedUserId = source.AssignedUserId,
                     DueDate = recurring.NextOccurrence?.AddDays(1),
@@ -316,7 +319,10 @@ namespace MyApi.Modules.Projects.Services
                 {
                     Title = source.Title,
                     Description = source.Description,
-                    Status = "todo",
+                    // Fresh, actionable occurrence. "open" matches the status vocabulary used
+                    // everywhere else for daily tasks (CreateDailyTask/CompleteDailyTask); the
+                    // previous "todo" was never produced by any other path.
+                    Status = "open",
                     Priority = source.Priority,
                     AssignedUserId = source.AssignedUserId,
                     DueDate = recurring.NextOccurrence?.AddDays(1) ?? DateTime.UtcNow.AddDays(1),

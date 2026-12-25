@@ -32,7 +32,8 @@ namespace MyApi.Modules.Projects.Services
                     .OrderByDescending(t => t.CreatedDate)
                     .ToListAsync();
 
-                return tasks.Select(MapToProjectTaskDto).ToList();
+                var adminLookup = await BuildAdminAssigneeLookupAsync(tasks.Where(t => t.AssignedUser == null).Select(t => t.AssignedUserId));
+                return tasks.Select(t => MapToProjectTaskDto(t, adminLookup)).ToList();
             }
             catch (Exception ex)
             {
@@ -257,7 +258,8 @@ namespace MyApi.Modules.Projects.Services
                     .OrderBy(t => t.DueDate)
                     .ToListAsync();
 
-                return tasks.Select(MapToDailyTaskDto).ToList();
+                var adminLookup = await BuildAdminAssigneeLookupAsync(tasks.Where(t => t.AssignedUser == null).Select(t => t.AssignedUserId));
+                return tasks.Select(t => MapToDailyTaskDto(t, adminLookup)).ToList();
             }
             catch (Exception ex)
             {
@@ -276,7 +278,8 @@ namespace MyApi.Modules.Projects.Services
                     .OrderBy(t => t.DueDate)
                     .ToListAsync();
 
-                return tasks.Select(MapToDailyTaskDto).ToList();
+                var adminLookup = await BuildAdminAssigneeLookupAsync(tasks.Where(t => t.AssignedUser == null).Select(t => t.AssignedUserId));
+                return tasks.Select(t => MapToDailyTaskDto(t, adminLookup)).ToList();
             }
             catch (Exception ex)
             {
@@ -488,7 +491,8 @@ namespace MyApi.Modules.Projects.Services
                     .Take(searchRequest.PageSize)
                     .ToListAsync();
 
-                var projectTaskDtos = projectTasks.Select(MapToProjectTaskDto).ToList();
+                var adminLookup = await BuildAdminAssigneeLookupAsync(projectTasks.Where(t => t.AssignedUser == null).Select(t => t.AssignedUserId));
+                var projectTaskDtos = projectTasks.Select(t => MapToProjectTaskDto(t, adminLookup)).ToList();
 
                 return new TaskListResponseDto
                 {
@@ -523,7 +527,8 @@ namespace MyApi.Modules.Projects.Services
                     query = query.Where(t => t.RelatedEntityId == entityId.Value);
 
                 var tasks = await query.ToListAsync();
-                return tasks.Select(MapToProjectTaskDto).ToList();
+                var adminLookup = await BuildAdminAssigneeLookupAsync(tasks.Where(t => t.AssignedUser == null).Select(t => t.AssignedUserId));
+                return tasks.Select(t => MapToProjectTaskDto(t, adminLookup)).ToList();
             }
             catch (Exception ex)
             {
@@ -550,7 +555,8 @@ namespace MyApi.Modules.Projects.Services
                     query = query.Where(t => t.AssignedUserId == assigneeId.Value);
 
                 var tasks = await query.ToListAsync();
-                return tasks.Select(MapToProjectTaskDto).ToList();
+                var adminLookup = await BuildAdminAssigneeLookupAsync(tasks.Where(t => t.AssignedUser == null).Select(t => t.AssignedUserId));
+                return tasks.Select(t => MapToProjectTaskDto(t, adminLookup)).ToList();
             }
             catch (Exception ex)
             {
@@ -898,12 +904,35 @@ namespace MyApi.Modules.Projects.Services
 
         #region Private Mapping Methods
 
-        private ProjectTaskResponseDto MapToProjectTaskDto(ProjectTask task)
+        /// <summary>
+        /// Batch-resolve display name + avatar for assignees that are MainAdminUsers (owners),
+        /// whom the Users navigation cannot load. Call once per list so the mappers never fire a
+        /// per-row query (the previous N+1 on every board/task list where the owner was assigned).
+        /// </summary>
+        private async Task<Dictionary<int, (string Name, string? Avatar)>> BuildAdminAssigneeLookupAsync(IEnumerable<int?> assigneeIds)
+        {
+            var ids = assigneeIds.Where(id => id.HasValue && id.Value > 0).Select(id => id!.Value).Distinct().ToList();
+            var lookup = new Dictionary<int, (string, string?)>();
+            if (ids.Count == 0) return lookup;
+
+            var admins = await _context.MainAdminUsers
+                .AsNoTracking()
+                .Where(u => ids.Contains(u.Id))
+                .Select(u => new { u.Id, u.FirstName, u.LastName, u.ProfilePictureUrl })
+                .ToListAsync();
+
+            foreach (var a in admins)
+                lookup[a.Id] = ($"{a.FirstName} {a.LastName}".Trim(), a.ProfilePictureUrl);
+
+            return lookup;
+        }
+
+        private ProjectTaskResponseDto MapToProjectTaskDto(ProjectTask task, IReadOnlyDictionary<int, (string Name, string? Avatar)>? adminLookup = null)
         {
             // Get assigned user name - check both Users table and MainAdminUsers table
             string? assignedUserName = null;
             string? assignedUserProfilePictureUrl = null;
-            
+
             if (task.AssignedUserId.HasValue)
             {
                 // First try the navigation property (Users table)
@@ -912,14 +941,23 @@ namespace MyApi.Modules.Projects.Services
                     assignedUserName = $"{task.AssignedUser.FirstName} {task.AssignedUser.LastName}".Trim();
                     assignedUserProfilePictureUrl = task.AssignedUser.ProfilePictureUrl;
                 }
+                else if (adminLookup != null)
+                {
+                    // List path: resolved in one batch query (no per-row lookup).
+                    if (adminLookup.TryGetValue(task.AssignedUserId.Value, out var admin))
+                    {
+                        assignedUserName = admin.Name;
+                        assignedUserProfilePictureUrl = admin.Avatar;
+                    }
+                }
                 else
                 {
-                    // Fallback: check MainAdminUsers table for the assigned user
+                    // Single-item path: one fallback lookup for the one MainAdminUser assignee.
                     var mainAdmin = _context.MainAdminUsers
                         .Where(u => u.Id == task.AssignedUserId.Value)
                         .Select(u => new { u.FirstName, u.LastName, u.ProfilePictureUrl })
                         .FirstOrDefault();
-                    
+
                     if (mainAdmin != null)
                     {
                         assignedUserName = $"{mainAdmin.FirstName} {mainAdmin.LastName}".Trim();
@@ -948,12 +986,12 @@ namespace MyApi.Modules.Projects.Services
             };
         }
 
-        private DailyTaskResponseDto MapToDailyTaskDto(DailyTask task)
+        private DailyTaskResponseDto MapToDailyTaskDto(DailyTask task, IReadOnlyDictionary<int, (string Name, string? Avatar)>? adminLookup = null)
         {
             // Get assigned user name - check both Users table and MainAdminUsers table
             string? assignedUserName = null;
             string? assignedUserProfilePictureUrl = null;
-            
+
             if (task.AssignedUserId.HasValue)
             {
                 // First try the navigation property (Users table)
@@ -962,14 +1000,23 @@ namespace MyApi.Modules.Projects.Services
                     assignedUserName = $"{task.AssignedUser.FirstName} {task.AssignedUser.LastName}".Trim();
                     assignedUserProfilePictureUrl = task.AssignedUser.ProfilePictureUrl;
                 }
+                else if (adminLookup != null)
+                {
+                    // List path: resolved in one batch query (no per-row lookup).
+                    if (adminLookup.TryGetValue(task.AssignedUserId.Value, out var admin))
+                    {
+                        assignedUserName = admin.Name;
+                        assignedUserProfilePictureUrl = admin.Avatar;
+                    }
+                }
                 else
                 {
-                    // Fallback: check MainAdminUsers table for the assigned user
+                    // Single-item path: one fallback lookup for the one MainAdminUser assignee.
                     var mainAdmin = _context.MainAdminUsers
                         .Where(u => u.Id == task.AssignedUserId.Value)
                         .Select(u => new { u.FirstName, u.LastName, u.ProfilePictureUrl })
                         .FirstOrDefault();
-                    
+
                     if (mainAdmin != null)
                     {
                         assignedUserName = $"{mainAdmin.FirstName} {mainAdmin.LastName}".Trim();

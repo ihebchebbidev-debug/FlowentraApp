@@ -107,12 +107,22 @@ namespace MyApi.Modules.Projects.Services
                 if (comment == null)
                     return null;
 
+                // Author-only: the controller already surfaces this as 403 ("You can only edit
+                // your own comments"), but the enforcement was missing here, so anyone could
+                // rewrite another user's comment. Mirrors ProjectNote's author-only rule.
+                if (!string.Equals(comment.CreatedBy, modifiedByUser, StringComparison.OrdinalIgnoreCase))
+                    throw new UnauthorizedAccessException("Only the comment author can edit this comment.");
+
                 comment.Comment = updateDto.Comment;
 
                 await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Comment updated successfully with ID {CommentId}", id);
                 return MapToCommentDto(comment);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw; // Expected authz denial — the controller maps it to 403, not an error.
             }
             catch (Exception ex)
             {
@@ -132,11 +142,20 @@ namespace MyApi.Modules.Projects.Services
                 if (comment == null)
                     return false;
 
+                // Author-only, matching the controller's 403 contract ("You can only delete your
+                // own comments") and ProjectNote's rule. Was previously unenforced.
+                if (!string.Equals(comment.CreatedBy, deletedByUser, StringComparison.OrdinalIgnoreCase))
+                    throw new UnauthorizedAccessException("Only the comment author can delete this comment.");
+
                 _context.TaskComments.Remove(comment);
                 await _context.SaveChangesAsync();
 
                 _logger.LogInformation("Comment deleted successfully with ID {CommentId}", id);
                 return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw; // Expected authz denial — the controller maps it to 403, not an error.
             }
             catch (Exception ex)
             {
