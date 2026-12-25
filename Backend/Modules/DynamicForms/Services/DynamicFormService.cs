@@ -372,8 +372,13 @@ namespace MyApi.Modules.DynamicForms.Services
         // Public form operations
         public async Task<DynamicFormDto?> GetBySlugAsync(string slug)
         {
+            // A public form is addressed by its globally-unique slug, by anonymous visitors
+            // who send no company selection (so _currentTenantId == 0). Without bypassing the
+            // per-company tenant filter, any public form owned by a non-default company
+            // (TenantId > 0) would 404. The IsPublic + Released gate is the real access control.
             var form = await _context.Set<DynamicForm>()
                 .AsNoTracking()
+                .IgnoreQueryFilters()
                 .Where(f => f.PublicSlug == slug && f.IsPublic && !f.IsDeleted && f.Status == FormStatus.Released)
                 .OrderBy(f => f.Id)
                 .FirstOrDefaultAsync();
@@ -383,7 +388,10 @@ namespace MyApi.Modules.DynamicForms.Services
 
         public async Task<DynamicFormResponseDto> SubmitPublicResponseAsync(string slug, PublicSubmitFormResponseDto dto)
         {
+            // Same cross-company reasoning as GetBySlugAsync: resolve the public form by its
+            // slug regardless of which company owns it (anonymous submit → _currentTenantId == 0).
             var form = await _context.Set<DynamicForm>()
+                .IgnoreQueryFilters()
                 .Where(f => f.PublicSlug == slug && f.IsPublic && !f.IsDeleted && f.Status == FormStatus.Released)
                 .OrderBy(f => f.Id)
                 .FirstOrDefaultAsync();
@@ -399,10 +407,14 @@ namespace MyApi.Modules.DynamicForms.Services
                 throw new InvalidOperationException("This form is closed and no longer accepts responses.");
             }
 
-            // Submission cap
+            // Submission cap. Count without the tenant filter: the form (and therefore its
+            // responses) may belong to a non-default company while this anonymous request runs
+            // at _currentTenantId == 0 — without IgnoreQueryFilters the count would read 0 and
+            // the cap would never be enforced. FormId already scopes to this one form's rows.
             if (form.MaxResponses.HasValue)
             {
                 var existing = await _context.Set<DynamicFormResponse>()
+                    .IgnoreQueryFilters()
                     .CountAsync(r => r.FormId == form.Id);
                 if (existing >= form.MaxResponses.Value)
                 {
@@ -433,6 +445,9 @@ namespace MyApi.Modules.DynamicForms.Services
                 await _notificationService.CreateNotificationAsync(new CreateNotificationDto
                 {
                     UserId = creatorUserId,
+                    // Stamp the notification with the form's company so a creator in a non-default
+                    // company receives it (this runs anonymously at _currentTenantId == 0).
+                    TenantId = form.TenantId,
                     Title = "New Form Response",
                     Description = $"New response received for '{form.NameEn}'" + 
                         (!string.IsNullOrEmpty(dto.SubmitterName) ? $" from {dto.SubmitterName}" : ""),
@@ -460,10 +475,12 @@ namespace MyApi.Modules.DynamicForms.Services
                 slug = "form";
             }
 
-            // Check for uniqueness against non-deleted forms only
+            // Check for uniqueness against non-deleted forms only, across every company in this
+            // database (IgnoreQueryFilters): public slugs are resolved DB-wide by anonymous
+            // visitors, so two companies must not be able to mint the same slug.
             var originalSlug = slug;
             var counter = 1;
-            while (await _context.Set<DynamicForm>().AnyAsync(f => f.PublicSlug == slug && !f.IsDeleted))
+            while (await _context.Set<DynamicForm>().IgnoreQueryFilters().AnyAsync(f => f.PublicSlug == slug && !f.IsDeleted))
             {
                 slug = $"{originalSlug}-{counter}";
                 counter++;

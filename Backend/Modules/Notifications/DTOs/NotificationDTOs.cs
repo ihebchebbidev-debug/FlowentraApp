@@ -66,6 +66,15 @@ namespace MyApi.Modules.Notifications.DTOs
 
         [JsonPropertyName("relatedEntityType")]
         public string? RelatedEntityType { get; set; }
+
+        /// <summary>
+        /// Optional explicit company to stamp the notification with. Server-side callers set this
+        /// when they run outside the recipient's company context (e.g. an anonymous public-form
+        /// submission notifying a creator who belongs to a non-default company). Ignored when null,
+        /// so every normal caller keeps the ambient-tenant behaviour. Never bound from client JSON.
+        /// </summary>
+        [JsonIgnore]
+        public int? TenantId { get; set; }
     }
 
     public class MarkNotificationsReadDto

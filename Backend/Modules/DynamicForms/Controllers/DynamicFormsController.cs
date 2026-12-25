@@ -30,6 +30,7 @@ namespace MyApi.Modules.DynamicForms.Controllers
         /// Get all dynamic forms with optional filters
         /// </summary>
         [HttpGet]
+        [RequirePermission("dynamic_forms", "read")]
         public async Task<ActionResult<PagedResultDto<DynamicFormDto>>> GetAll([FromQuery] DynamicFormQueryParams queryParams)
         {
             try
@@ -194,6 +195,7 @@ namespace MyApi.Modules.DynamicForms.Controllers
         /// Get all responses for a specific form
         /// </summary>
         [HttpGet("{id}/responses")]
+        [RequirePermission("dynamic_forms", "read")]
         public async Task<ActionResult<PagedResultDto<DynamicFormResponseDto>>> GetResponses(int id, [FromQuery] int? page = null, [FromQuery] int? pageSize = null)
         {
             try
@@ -240,6 +242,7 @@ namespace MyApi.Modules.DynamicForms.Controllers
         /// Get response count for a form
         /// </summary>
         [HttpGet("{id}/responses/count")]
+        [RequirePermission("dynamic_forms", "read")]
         public async Task<ActionResult<int>> GetResponseCount(int id)
         {
             try

@@ -62,6 +62,14 @@ namespace MyApi.Modules.Notifications.Services
                 CreatedAt = DateTime.UtcNow
             };
 
+            // Honor an explicit company override (e.g. anonymous public-form submissions that
+            // must reach a creator in a non-default company). The TenantId stamper preserves any
+            // non-zero value; when the override is null the notification keeps ambient-tenant scope.
+            if (dto.TenantId.HasValue && dto.TenantId.Value != 0)
+            {
+                notification.TenantId = dto.TenantId.Value;
+            }
+
             _context.Notifications.Add(notification);
             await _context.SaveChangesAsync();
 
