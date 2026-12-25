@@ -70,6 +70,16 @@ namespace MyApi.Modules.ServiceOrders.Models
         [Column("ScheduledDate")]
         public DateTime? ScheduledDate { get; set; }
 
+        // Intended scheduled time window for this job. Populated at assignment
+        // time even when no dispatch is auto-created, so a "soft" assignment is
+        // still visible to planning conflict checks (otherwise a technician could
+        // be double-booked: once via a dispatch and again via a dispatch-less job).
+        [Column("ScheduledStartTime")]
+        public TimeSpan? ScheduledStartTime { get; set; }
+
+        [Column("ScheduledEndTime")]
+        public TimeSpan? ScheduledEndTime { get; set; }
+
         [Column("EstimatedDuration")]
         public int? EstimatedDuration { get; set; }
 

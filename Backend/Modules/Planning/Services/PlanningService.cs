@@ -63,8 +63,31 @@ namespace MyApi.Modules.Planning.Services
 
             job.AssignedTechnicianIds = dto.TechnicianIds.ToArray();
             job.ScheduledDate = dto.ScheduledDate;
+            // Persist the intended window so a dispatch-less ("soft") assignment is
+            // still visible to future conflict checks (see ValidateAssignmentAsync §5).
+            job.ScheduledStartTime = dto.ScheduledStartTime;
+            job.ScheduledEndTime = dto.ScheduledEndTime;
             job.Status = "scheduled";
             job.UpdatedAt = DateTime.UtcNow;
+
+            // Re-validate immediately before committing. The upfront check above runs a
+            // network round-trip earlier; re-checking here shrinks the window in which a
+            // concurrent assignment to the same technician/time could slip through
+            // (TOCTOU). Not a hard lock — overlaps remain allowable via AllowOverlap —
+            // but it catches the common near-simultaneous double-booking.
+            var recheck = await ValidateAssignmentAsync(new ValidateAssignmentDto
+            {
+                JobId = dto.JobId,
+                TechnicianIds = dto.TechnicianIds,
+                ScheduledDate = dto.ScheduledDate,
+                ScheduledStartTime = dto.ScheduledStartTime,
+                ScheduledEndTime = dto.ScheduledEndTime,
+                AllowOverlap = dto.AllowOverlap
+            });
+            if (!recheck.IsValid)
+            {
+                throw new InvalidOperationException($"Assignment validation failed: {string.Join(", ", recheck.Conflicts.Select(c => c.Message))}");
+            }
 
             await _db.SaveChangesAsync();
 
@@ -277,6 +300,54 @@ namespace MyApi.Modules.Planning.Services
                             Type = "time_overlap",
                             Message = msg,
                             ConflictingData = new { cd.Id, cd.DispatchNumber, cd.ScheduledDate, cd.ScheduledStartTime, cd.ScheduledEndTime }
+                        });
+                    }
+                }
+
+                // 5. Check time conflicts with other jobs scheduled WITHOUT a dispatch
+                // ("soft" assignments). Jobs that already have a live dispatch are covered
+                // by step 4 above, so they're excluded here to avoid reporting the same
+                // clash twice.
+                var dispatchedJobIds = sameDayDispatches
+                    .Where(d => !string.IsNullOrEmpty(d.JobId))
+                    .Select(d => d.JobId!)
+                    .ToHashSet();
+
+                var sameDayJobs = await _db.ServiceOrderJobs
+                    .Where(j =>
+                        j.Id != dto.JobId &&
+                        j.Status == "scheduled" &&
+                        j.ScheduledDate.HasValue &&
+                        j.ScheduledDate.Value.Date == dto.ScheduledDate.Date &&
+                        j.AssignedTechnicianIds != null &&
+                        j.AssignedTechnicianIds.Contains(userId) &&
+                        j.ScheduledStartTime.HasValue &&
+                        j.ScheduledEndTime.HasValue)
+                    .ToListAsync();
+
+                var conflictingJobs = sameDayJobs
+                    .Where(j => !dispatchedJobIds.Contains(j.Id.ToString()))
+                    .Where(j =>
+                    {
+                        var s = j.ScheduledStartTime!.Value;
+                        var e = j.ScheduledEndTime!.Value;
+                        if (e <= s) return true; // malformed window — treat as conflict
+                        return s < dto.ScheduledEndTime && dto.ScheduledStartTime < e;
+                    })
+                    .ToList();
+
+                foreach (var cj in conflictingJobs)
+                {
+                    var msg = $"User {user.FirstName} {user.LastName} is already assigned to job #{cj.Id} on {dto.ScheduledDate:yyyy-MM-dd}";
+                    result.Warnings.Add(msg);
+                    if (!dto.AllowOverlap)
+                    {
+                        result.IsValid = false;
+                        result.Conflicts.Add(new AssignmentConflict
+                        {
+                            Type = "time_overlap",
+                            Message = msg,
+                            ConflictingData = new { cj.Id, cj.ScheduledDate, cj.ScheduledStartTime, cj.ScheduledEndTime }
                         });
                     }
                 }
