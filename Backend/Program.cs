@@ -1442,6 +1442,55 @@ CREATE INDEX IF NOT EXISTS ""IX_OutboundEmailLogs_Tenant_Created""
             migrationLogger.LogWarning(ex, "⚠️ Could not apply RBAC baseline grant — existing roles may need manual permission setup in Settings → Roles.");
         }
 
+        // ─── Per-module RBAC baseline top-ups (modules gated AFTER rbac-baseline-v1) ───
+        // The original baseline runs once per DB, so a module added to enforcement later
+        // (e.g. 'projects') would never be granted to roles that already exist — locking
+        // them out. Each entry here grants ONE module's full matrix to every active role
+        // under its own marker, running exactly once per DB and preserving any permission
+        // an admin already set (granted OR denied) via the per-row NOT EXISTS.
+        try
+        {
+            var matrix = MyApi.Modules.Roles.Services.PermissionService.ModulePermissionMatrix;
+            // module key → one-time marker. Add future late-gated modules here.
+            var moduleBaselines = new Dictionary<string, string>
+            {
+                { "projects", "rbac-baseline-projects-v1" },
+            };
+
+            foreach (var mb in moduleBaselines)
+            {
+                if (!matrix.TryGetValue(mb.Key, out var actions) || actions.Length == 0)
+                    continue;
+
+                var moduleTuples = string.Join(",", actions.Select(a => $"('{mb.Key}','{a}')"));
+                var marker = mb.Value;
+                var moduleSql = $@"
+                    DO $$
+                    BEGIN
+                        IF to_regclass('""RolePermissions""') IS NOT NULL
+                           AND to_regclass('""Roles""') IS NOT NULL
+                           AND NOT EXISTS (SELECT 1 FROM ""RolePermissions"" WHERE ""CreatedBy"" = '{marker}') THEN
+                            INSERT INTO ""RolePermissions"" (""RoleId"",""Module"",""Action"",""Granted"",""TenantId"",""CreatedAt"",""CreatedBy"")
+                            SELECT r.""Id"", v.module, v.action, TRUE, r.""TenantId"", NOW(), '{marker}'
+                            FROM ""Roles"" r
+                            CROSS JOIN (VALUES {moduleTuples}) AS v(module, action)
+                            WHERE r.""IsActive"" = TRUE
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM ""RolePermissions"" rp
+                                  WHERE rp.""RoleId"" = r.""Id"" AND rp.""Module"" = v.module AND rp.""Action"" = v.action
+                              );
+                        END IF;
+                    END $$;
+                ";
+                context.Database.ExecuteSqlRaw(moduleSql);
+            }
+            migrationLogger.LogInformation("✅ Per-module RBAC baseline top-ups ensured (idempotent, one-time per module).");
+        }
+        catch (Exception ex)
+        {
+            migrationLogger.LogWarning(ex, "⚠️ Could not apply per-module RBAC baseline top-up — roles may need manual setup for newly-gated modules in Settings → Roles.");
+        }
+
         // ─── Ensure ContactActivities table exists (migrations are disabled) ───
         // Idempotent: powers the "Activity" tab on the contact detail page.
         try

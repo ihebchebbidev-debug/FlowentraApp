@@ -68,6 +68,7 @@ const MODULE_ICONS: Record<PermissionModule, React.ReactNode> = {
   audit_logs: <Activity className="h-4 w-4" />,
   documents: <FileArchive className="h-4 w-4" />,
   dynamic_forms: <FileText className="h-4 w-4" />,
+  projects: <Calendar className="h-4 w-4" />,
   ai_assistant: <Activity className="h-4 w-4" />,
   hr: <Users className="h-4 w-4" />,
   purchases: <ShoppingCart className="h-4 w-4" />,

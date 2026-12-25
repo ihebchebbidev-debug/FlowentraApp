@@ -39,6 +39,7 @@ namespace MyApi.Modules.Roles.Services
             { "audit_logs", new[] { "read", "export", "delete" } },
             { "documents", new[] { "read" } },
             { "dynamic_forms", new[] { "create", "read", "update", "delete" } },
+            { "projects", new[] { "create", "read", "update", "delete", "assign" } },
             { "ai_assistant", new[] { "read" } },
             { "hr", new[] { "create", "read", "update", "delete" } },
             { "external_endpoints", new[] { "create", "read", "update", "delete" } },

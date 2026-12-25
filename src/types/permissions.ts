@@ -20,6 +20,7 @@ export type PermissionModule =
   | 'audit_logs'
   | 'documents'
   | 'dynamic_forms'
+  | 'projects'
   | 'ai_assistant'
   | 'hr'
   | 'purchases'
@@ -249,6 +250,13 @@ export const PERMISSION_MODULES: {
     description: 'Create and manage custom forms and checklists',
     actions: ['create', 'read', 'update', 'delete'],
     category: 'Administration'
+  },
+  {
+    module: 'projects',
+    label: 'Projects & Tasks',
+    description: 'Manage projects, tasks, checklists, time entries and comments',
+    actions: ['create', 'read', 'update', 'delete', 'assign'],
+    category: 'Productivity'
   },
   {
     module: 'ai_assistant',

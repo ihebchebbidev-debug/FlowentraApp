@@ -58,6 +58,19 @@ namespace MyApi.Infrastructure
             { "Planning", "dispatcher" },
             { "PlanningProfiles", "dispatcher" },
             { "PlannedLineEntries", "dispatcher" },
+            // Projects & tasks (one permission module for the whole feature). Tasks are
+            // entity-agnostic, so their reads also surface on calendar/dashboard/search —
+            // a role without projects:read correctly stops seeing project data everywhere.
+            // Verb→action is coarse (a POST such as move/assign maps to create); fine-grained
+            // control can be layered with an explicit [RequirePermission] on those actions.
+            { "Projects", "projects" },
+            { "ProjectColumns", "projects" },
+            { "Tasks", "projects" },
+            { "RecurringTasks", "projects" },
+            { "TaskAttachments", "projects" },
+            { "TaskChecklists", "projects" },
+            { "TaskComments", "projects" },
+            { "TaskTimeEntries", "projects" },
             // Admin / ops
             { "Hr", "hr" },
             { "ExternalEndpoints", "external_endpoints" },
