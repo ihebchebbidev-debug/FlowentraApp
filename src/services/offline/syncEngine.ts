@@ -355,6 +355,31 @@ function inferEntityType(endpoint: string): string {
   ) {
     return "payment";
   }
+  // ── Flow conversions, actions and line-item sub-resources are NOT safely replayable ──
+  // The sync worker replays a queued op through a backend entityType switch (re-applying a
+  // create/update). It cannot reconstruct a conversion (e.g. /sales/from-offer) or a bodyless
+  // action (e.g. /offers/{id}/send), and replaying an item sub-resource as its parent entity
+  // corrupts the parent row. These matches must precede the generic /offers, /sales and
+  // /service-orders matches so such endpoints resolve to a type ABSENT from
+  // OFFLINE_REPLAYABLE_ENTITY_TYPES — the API layer then returns a clear "not available
+  // offline" instead of silently queuing an op that fake-succeeds and corrupts data on sync.
+  if (normalized.includes("/from-offer") || normalized.includes("/from-sale") || normalized.includes("/from-deal"))
+    return "flow_conversion";
+  if ((normalized.includes("/offers/") || normalized.includes("/sales/")) && normalized.includes("/items"))
+    return "flow_line_item";
+  if (
+    normalized.includes("/offers/") &&
+    (normalized.includes("/send") || normalized.includes("/renew") || normalized.includes("/accept") ||
+      normalized.includes("/duplicate") || normalized.includes("/convert"))
+  )
+    return "offer_action";
+  if (
+    (normalized.includes("/service-orders/") || normalized.includes("/serviceorders/")) &&
+    !normalized.includes("/jobs") &&
+    (normalized.includes("/status") || normalized.includes("/approve") || normalized.includes("/complete") ||
+      normalized.includes("/cancel") || normalized.includes("/reopen") || normalized.includes("/retry-shadow-sale"))
+  )
+    return "service_order_action";
   if (normalized.includes("project-task") || normalized.includes("/tasks")) return "task";
   if (normalized.includes("/projects")) return "project";
   if (normalized.includes("/offers")) return "offer";

@@ -102,7 +102,9 @@ const mapApiToLocal = (apiSale: ApiSale & { offer?: { id?: number; offerNumber?:
   const itemsSubtotal = mappedItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0);
 
   return {
-    id: String(apiSale.id),
+    // Offline-queued create returns a {queued,offline} body with no id — emit an empty id
+    // (not the truthy string "undefined") so post-create navigation falls back to the list.
+    id: apiSale.id != null ? String(apiSale.id) : '',
     saleNumber: apiSale.saleNumber,
     title: apiSale.title,
     description: apiSale.description || '',
@@ -194,6 +196,7 @@ const mapLocalToApiCreate = (data: CreateSaleData): CreateSaleRequest => {
       quantity: item.quantity,
       unitPrice: item.unitPrice,
       discount: item.discount,
+      discountType: item.discountType,
       installationId: item.installationId?.toString() || undefined,
       requiresServiceOrder: item.type === 'service',
     })),

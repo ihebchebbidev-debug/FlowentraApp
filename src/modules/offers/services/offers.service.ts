@@ -62,7 +62,10 @@ const mapApiToLocal = (apiOffer: ApiOffer): Offer => {
   };
 
   return {
-    id: String(apiOffer.id),
+    // An offline-queued create returns a {queued,offline} body with no id. Coercing that to
+    // the string "undefined" (truthy) made callers navigate to /offers/undefined. Emit an empty
+    // id instead so the post-create guard (if (newOffer?.id)) falls back to the list.
+    id: apiOffer.id != null ? String(apiOffer.id) : '',
     offerNumber: apiOffer.offerNumber || (apiOffer as any).OfferNumber || undefined,
     sentCount: apiOffer.sentCount || 0,
     title: apiOffer.title,
