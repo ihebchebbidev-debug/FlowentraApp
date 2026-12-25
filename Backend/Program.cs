@@ -47,7 +47,15 @@ using MyApi.Infrastructure.Caching;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add aservices to the container with camelCase JSON serialization
-builder.Services.AddControllers()
+builder.Services.AddControllers(options =>
+    {
+        // Global RBAC enforcement: require role permissions for every mapped module
+        // controller (see ModulePermissionFilter). Controllers without a permission
+        // module, public endpoints, and actions with their own [RequirePermission]
+        // are left untouched. The one-time startup baseline grant (below) ensures
+        // existing roles keep their current access when this switches on.
+        options.Filters.Add<MyApi.Infrastructure.ModulePermissionFilter>();
+    })
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
@@ -1389,6 +1397,49 @@ CREATE INDEX IF NOT EXISTS ""IX_OutboundEmailLogs_Tenant_Created""
         catch (Exception ex)
         {
             migrationLogger.LogWarning(ex, "⚠️ Could not ensure ModuleScopeSettings table — feature will degrade to per_company.");
+        }
+
+        // ─── One-time RBAC baseline permission grant (migrations disabled) ───
+        // Global permission enforcement (ModulePermissionFilter) is now on for every
+        // mapped module. Before it existed those modules were UI-gated only, so every
+        // active role effectively had full access. Grant that same full matrix to each
+        // existing active role ONCE (tagged 'rbac-baseline-v1') so enabling enforcement
+        // does not lock current users out; admins tighten from there. The marker makes
+        // this run exactly once per database, and the per-row NOT EXISTS preserves any
+        // permission an admin had already configured (granted OR explicitly denied).
+        try
+        {
+            var matrix = MyApi.Modules.Roles.Services.PermissionService.ModulePermissionMatrix;
+            var tuples = new List<string>();
+            foreach (var kv in matrix)
+                foreach (var act in kv.Value)
+                    tuples.Add($"('{kv.Key}','{act}')");
+            var valuesClause = string.Join(",", tuples);
+
+            var baselineSql = $@"
+                DO $$
+                BEGIN
+                    IF to_regclass('""RolePermissions""') IS NOT NULL
+                       AND to_regclass('""Roles""') IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM ""RolePermissions"" WHERE ""CreatedBy"" = 'rbac-baseline-v1') THEN
+                        INSERT INTO ""RolePermissions"" (""RoleId"",""Module"",""Action"",""Granted"",""TenantId"",""CreatedAt"",""CreatedBy"")
+                        SELECT r.""Id"", v.module, v.action, TRUE, r.""TenantId"", NOW(), 'rbac-baseline-v1'
+                        FROM ""Roles"" r
+                        CROSS JOIN (VALUES {valuesClause}) AS v(module, action)
+                        WHERE r.""IsActive"" = TRUE
+                          AND NOT EXISTS (
+                              SELECT 1 FROM ""RolePermissions"" rp
+                              WHERE rp.""RoleId"" = r.""Id"" AND rp.""Module"" = v.module AND rp.""Action"" = v.action
+                          );
+                    END IF;
+                END $$;
+            ";
+            context.Database.ExecuteSqlRaw(baselineSql);
+            migrationLogger.LogInformation("✅ RBAC baseline permission grant ensured (idempotent, one-time).");
+        }
+        catch (Exception ex)
+        {
+            migrationLogger.LogWarning(ex, "⚠️ Could not apply RBAC baseline grant — existing roles may need manual permission setup in Settings → Roles.");
         }
 
         // ─── Ensure ContactActivities table exists (migrations are disabled) ───

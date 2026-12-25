@@ -47,6 +47,13 @@ namespace MyApi.Modules.Roles.Services
             { "reporting_hr", new[] { "read" } }
         };
 
+        /// <summary>
+        /// The full module → actions matrix, exposed read-only so the startup RBAC
+        /// baseline grant (Program.cs) and any convention-based enforcement can use the
+        /// same single source of truth the grant/check methods use.
+        /// </summary>
+        public static IReadOnlyDictionary<string, string[]> ModulePermissionMatrix => AvailablePermissions;
+
         public PermissionService(ApplicationDbContext context, ILogger<PermissionService> logger)
         {
             _context = context;
