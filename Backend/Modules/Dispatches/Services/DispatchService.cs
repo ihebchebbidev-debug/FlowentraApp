@@ -2003,9 +2003,13 @@ namespace MyApi.Modules.Dispatches.Services
                                       where te.ServiceOrderJobId == jobId && !dp.IsDeleted && dp.Status != "cancelled" && dp.Status != "rejected"
                                       select (te.Duration ?? 0m)).SumAsync();
 
+            // Symmetry with materials below: a rejected expense must not contribute to the
+            // job's actual cost. (Harmless today — the approve flow never sets "rejected" — but
+            // keeps the roll-up correct the moment an expense-reject path is added.)
             var totalExp = await (from e in _db.DispatchExpenses
                                   join dp in _db.Dispatches on e.DispatchId equals dp.Id
                                   where e.ServiceOrderJobId == jobId && !dp.IsDeleted && dp.Status != "cancelled" && dp.Status != "rejected"
+                                        && e.ApprovalStatus != "rejected"
                                   select e.Amount).SumAsync();
 
             // A rejected material line must not contribute to the job's actual

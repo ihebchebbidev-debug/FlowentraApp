@@ -459,14 +459,27 @@ namespace MyApi.Modules.Planning.Services
                     .Where(d => d.AssignedTechnicians.Any(at => at.TechnicianId == user.Id))
                     .ToList();
 
-                var scheduledMinutes = dispatches
-                    .Where(d => d.ActualDuration.HasValue)
-                    .Sum(d => d.ActualDuration!.Value);
+                // Booked load must come from the SCHEDULED window, not ActualDuration — the latter
+                // is only set after the work is logged (null for every future/in-progress dispatch),
+                // so summing it reported a fully-booked technician as 0% utilised and let the board
+                // double-book them. Fall back to logged actuals only when no window was recorded.
+                var scheduledMinutes = dispatches.Sum(d =>
+                {
+                    if (d.ScheduledStartTime.HasValue && d.ScheduledEndTime.HasValue)
+                    {
+                        var mins = (d.ScheduledEndTime.Value - d.ScheduledStartTime.Value).TotalMinutes;
+                        if (mins > 0) return mins;
+                    }
+                    return (double)(d.ActualDuration ?? 0);
+                });
 
                 whByUser.TryGetValue(user.Id, out var workingHoursEntry);
-                var availableMinutes = workingHoursEntry != null
-                    ? (workingHoursEntry.EndTime - workingHoursEntry.StartTime).TotalMinutes - scheduledMinutes
-                    : 0;
+                // A working-hours row toggled active with EndTime == StartTime yields a 0-minute day;
+                // dividing by it produced NaN/Infinity and the (decimal) cast threw → 500. Guard it.
+                var workDayMinutes = workingHoursEntry != null
+                    ? (workingHoursEntry.EndTime - workingHoursEntry.StartTime).TotalMinutes
+                    : 0d;
+                var availableMinutes = workingHoursEntry != null ? workDayMinutes - scheduledMinutes : 0d;
 
                 var isAvailable = availableMinutes >= (endTime - startTime).TotalMinutes;
 
@@ -480,8 +493,8 @@ namespace MyApi.Modules.Planning.Services
                     IsAvailable = isAvailable,
                     AvailableMinutes = (int)availableMinutes,
                     ScheduledMinutes = (int)scheduledMinutes,
-                    UtilizationPercentage = workingHoursEntry != null
-                        ? (decimal)(scheduledMinutes / (workingHoursEntry.EndTime - workingHoursEntry.StartTime).TotalMinutes * 100)
+                    UtilizationPercentage = workDayMinutes > 0
+                        ? (decimal)(scheduledMinutes / workDayMinutes * 100)
                         : 0
                 });
             }

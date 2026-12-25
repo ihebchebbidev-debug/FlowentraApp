@@ -123,6 +123,13 @@ namespace MyApi.Modules.WorkflowEngine.Services
                     Taxes = offer.Taxes ?? 0,
                     TaxType = offer.TaxType ?? "percentage",
                     Discount = offer.Discount ?? 0,
+                    // SaleTotalsCalculator.HeaderDiscountType derives "percentage" vs "fixed"
+                    // purely from DiscountPercent being non-null. Without this marker a 10%
+                    // offer discount silently becomes a flat 10.00 on the sale. Mirrors
+                    // OfferService.ConvertOfferAsync / SaleService.CreateSaleFromOfferAsync.
+                    DiscountPercent = string.Equals(offer.DiscountType, "percentage", StringComparison.OrdinalIgnoreCase)
+                        ? offer.Discount ?? 0
+                        : (decimal?)null,
                     FiscalStamp = offer.FiscalStamp ?? 1.000m,
                     BillingAddress = offer.BillingAddress,
                     BillingPostalCode = offer.BillingPostalCode,
@@ -204,6 +211,14 @@ namespace MyApi.Modules.WorkflowEngine.Services
                             }
                         }
                     }
+
+                    // ALWAYS recompute the sale's authoritative money from its freshly-copied
+                    // lines (even for an item-less offer). offer.GrandTotal/TaxAmount are never
+                    // persisted server-side (always 0), so copying them verbatim stored a sale
+                    // with zero revenue that invoicing/reporting then read. Mirrors the other two
+                    // offer→sale paths which both run SaleTotalsCalculator.Apply.
+                    MyApi.Modules.Sales.Services.SaleTotalsCalculator.Apply(
+                        sale, offerItemToSaleItem.Select(x => x.SaleItem).ToList());
 
                     // Update offer status
                     offer.Status = "accepted";

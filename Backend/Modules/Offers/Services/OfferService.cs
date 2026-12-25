@@ -480,6 +480,12 @@ namespace MyApi.Modules.Offers.Services
                         sale.Taxes = offer.Taxes ?? sale.Taxes;
                         sale.TaxType = offer.TaxType ?? sale.TaxType;
                         sale.Discount = offer.Discount ?? sale.Discount;
+                        // Keep the discount-type marker in step with the edited offer, otherwise
+                        // SaleTotalsCalculator.Apply (below) reuses the stale DiscountPercent and
+                        // mis-applies a changed discount type (e.g. a flat 50 read as 50%).
+                        sale.DiscountPercent = string.Equals(offer.DiscountType, "percentage", StringComparison.OrdinalIgnoreCase)
+                            ? offer.Discount ?? 0
+                            : (decimal?)null;
                         sale.FiscalStamp = offer.FiscalStamp ?? sale.FiscalStamp;
                         sale.BillingAddress = offer.BillingAddress;
                         sale.BillingPostalCode = offer.BillingPostalCode;
