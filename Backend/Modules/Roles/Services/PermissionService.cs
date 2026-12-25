@@ -194,9 +194,11 @@ namespace MyApi.Modules.Roles.Services
 
         public async Task<UserPermissionsDto> GetUserPermissionsAsync(int userId)
         {
-            // Get all active role IDs for the user
+            // Get all active role IDs for the user. The role itself must also be active:
+            // deactivating a role via UpdateRole does NOT cascade to its UserRole rows, so
+            // without this filter a user would keep every permission of a disabled role.
             var userRoleIds = await _context.UserRoles
-                .Where(ur => ur.UserId == userId && ur.IsActive)
+                .Where(ur => ur.UserId == userId && ur.IsActive && ur.Role != null && ur.Role.IsActive)
                 .Select(ur => ur.RoleId)
                 .ToListAsync();
 
@@ -216,9 +218,11 @@ namespace MyApi.Modules.Roles.Services
 
         public async Task<bool> UserHasPermissionAsync(int userId, string module, string action)
         {
-            // Get all active role IDs for the user
+            // Get all active role IDs for the user. The role must also be active — a role
+            // disabled via UpdateRole leaves its UserRole rows active, so this guard stops
+            // a disabled role from still granting access (RBAC enforcement path).
             var userRoleIds = await _context.UserRoles
-                .Where(ur => ur.UserId == userId && ur.IsActive)
+                .Where(ur => ur.UserId == userId && ur.IsActive && ur.Role != null && ur.Role.IsActive)
                 .Select(ur => ur.RoleId)
                 .ToListAsync();
 

@@ -146,6 +146,14 @@ namespace MyApi.Modules.Roles.Services
 
         public async Task<bool> AssignRoleToUserAsync(int userId, int roleId, string assignedBy)
         {
+            // The role must exist and be active in the current tenant. The global tenant
+            // filter also makes this reject a roleId from another company, and it stops a
+            // soft-deleted role (IsActive=false) from being re-attached to a user.
+            var roleIsAssignable = await _context.Roles
+                .AnyAsync(r => r.Id == roleId && r.IsActive);
+            if (!roleIsAssignable)
+                return false;
+
             // Check if assignment already exists
             var existingAssignment = await _context.UserRoles
                 .FirstOrDefaultAsync(ur => ur.UserId == userId && ur.RoleId == roleId);

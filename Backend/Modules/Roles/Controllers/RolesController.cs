@@ -181,7 +181,11 @@ namespace MyApi.Modules.Roles.Controllers
 
                 var assignedBy = GetCurrentUserIdentity();
                 var success = await _roleService.AssignRoleToUserAsync(userId, roleId, assignedBy);
-                
+                if (!success)
+                {
+                    return NotFound(ApiResponse<object>.ErrorResponse("Role not found or inactive"));
+                }
+
                 return Ok(ApiResponse<object>.SuccessResponse(null, "Role assigned to user successfully"));
             }
             catch (Exception ex)
