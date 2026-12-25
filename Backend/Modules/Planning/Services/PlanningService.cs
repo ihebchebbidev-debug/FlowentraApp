@@ -209,6 +209,18 @@ namespace MyApi.Modules.Planning.Services
         {
             var result = new AssignmentValidationResult { IsValid = true };
 
+            // Normalize the incoming date to UTC. The global SaveChanges normalizer only
+            // fixes DateTime Kinds on tracked ENTITIES, not query parameters — a
+            // Kind=Unspecified/Local date (e.g. deserialized from JSON without a 'Z')
+            // compared against a PostgreSQL `timestamp with time zone` column makes Npgsql
+            // throw. Pin it to UTC once and use it in every date filter below.
+            var scheduledDateUtc = dto.ScheduledDate.Kind switch
+            {
+                DateTimeKind.Utc => dto.ScheduledDate,
+                DateTimeKind.Local => dto.ScheduledDate.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(dto.ScheduledDate, DateTimeKind.Utc)
+            };
+
             // 1. Check job exists
             var job = await _db.ServiceOrderJobs.FirstOrDefaultAsync(j => j.Id == dto.JobId);
             if (job == null)
@@ -253,8 +265,8 @@ namespace MyApi.Modules.Planning.Services
                     .AnyAsync(l =>
                         l.UserId == userIdInt &&
                         l.Status == "approved" &&
-                        l.StartDate <= dto.ScheduledDate.Date &&
-                        l.EndDate >= dto.ScheduledDate.Date);
+                        l.StartDate <= scheduledDateUtc.Date &&
+                        l.EndDate >= scheduledDateUtc.Date);
 
                 if (onLeave)
                 {
@@ -272,7 +284,7 @@ namespace MyApi.Modules.Planning.Services
                     .Include(d => d.AssignedTechnicians)
                     .Where(d =>
                         d.AssignedTechnicians.Any(at => at.TechnicianId == userIdInt) &&
-                        d.ScheduledDate.Date == dto.ScheduledDate.Date &&
+                        d.ScheduledDate.Date == scheduledDateUtc.Date &&
                         !d.IsDeleted &&
                         d.Status != "cancelled" &&
                         d.Status != "completed")
@@ -318,7 +330,7 @@ namespace MyApi.Modules.Planning.Services
                         j.Id != dto.JobId &&
                         j.Status == "scheduled" &&
                         j.ScheduledDate.HasValue &&
-                        j.ScheduledDate.Value.Date == dto.ScheduledDate.Date &&
+                        j.ScheduledDate.Value.Date == scheduledDateUtc.Date &&
                         j.AssignedTechnicianIds != null &&
                         j.AssignedTechnicianIds.Contains(userId) &&
                         j.ScheduledStartTime.HasValue &&
