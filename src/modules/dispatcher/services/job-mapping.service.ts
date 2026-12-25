@@ -9,6 +9,43 @@ import type { Job, ServiceOrder } from '../types';
 export class JobMappingService {
   // ── Fetch unassigned jobs from service orders ──────
 
+  // Page size per request when sweeping the full service-order list.
+  private static readonly SO_PAGE_SIZE = 200;
+  // Hard safety ceiling so a pathological tenant can't trigger an unbounded
+  // fetch loop; 50 × 200 = 10 000 service orders covered.
+  private static readonly SO_MAX_PAGES = 50;
+
+  /**
+   * Fetch EVERY service order, not just the first page. The dispatcher backlog
+   * derives unassigned jobs from this list, so capping it at one page silently
+   * hid jobs belonging to service orders beyond the cap. We read page 1 to learn
+   * the real page count, then fetch the remaining pages in parallel.
+   */
+  private static async fetchAllServiceOrders(): Promise<ApiServiceOrder[]> {
+    const first = await serviceOrdersApi.getAll({ page: 1, pageSize: JobMappingService.SO_PAGE_SIZE });
+    const orders = [...(first.data.serviceOrders || [])];
+    const totalPages = Math.min(
+      first.data.pagination?.totalPages || 1,
+      JobMappingService.SO_MAX_PAGES
+    );
+
+    if (totalPages > 1) {
+      const pageNumbers: number[] = [];
+      for (let p = 2; p <= totalPages; p++) pageNumbers.push(p);
+      const rest = await Promise.all(
+        pageNumbers.map(p =>
+          serviceOrdersApi
+            .getAll({ page: p, pageSize: JobMappingService.SO_PAGE_SIZE })
+            .then(r => r.data.serviceOrders || [])
+            .catch(() => [] as ApiServiceOrder[])
+        )
+      );
+      for (const chunk of rest) orders.push(...chunk);
+    }
+
+    return orders;
+  }
+
   static async fetchServiceOrdersWithUnassignedJobs(forceRefresh = false): Promise<{ serviceOrders: ServiceOrder[]; jobs: Job[] }> {
     // Stale-while-revalidate
     if (!forceRefresh && cacheService.hasFreshUnassignedJobs()) {
@@ -30,12 +67,10 @@ export class JobMappingService {
 
     cacheService.pendingUnassignedJobs = (async () => {
       try {
-        const [ordersResponse, dispatches] = await Promise.all([
-          serviceOrdersApi.getAll({ pageSize: 200 }),
+        const [orders, dispatches] = await Promise.all([
+          JobMappingService.fetchAllServiceOrders(),
           DispatchOperationsService.fetchDispatchesCached()
         ]);
-
-        const orders = ordersResponse.data.serviceOrders || [];
         const dispatchedJobIds = new Set<string>();
         dispatches.forEach((d: Dispatch) => {
           if (!d.jobId) return;
@@ -238,8 +273,7 @@ export class JobMappingService {
   // ── Fetch already-planned/scheduled service orders ──
 
   static async fetchPlannedServiceOrders(includeClosed = false): Promise<ServiceOrder[]> {
-    const ordersResponse = await serviceOrdersApi.getAll({ pageSize: 200 });
-    const orders = ordersResponse.data.serviceOrders || [];
+    const orders = await JobMappingService.fetchAllServiceOrders();
     const plannedStatuses = ['scheduled', 'in_progress', 'planned', 'assigned', 'technically_completed'];
     // Profile "Load closed service orders" adds finished orders to the reference list.
     const closedStatuses = ['completed', 'closed', 'invoiced', 'ready_for_invoice', 'cancelled'];
