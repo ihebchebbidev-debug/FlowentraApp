@@ -28,6 +28,18 @@ namespace MyApi.Modules.Preferences.Controllers
             return userId;
         }
 
+        // A user may only read/write their own preferences; main admins may act on anyone's.
+        private bool IsMainAdmin()
+            => User.FindFirst("login_type")?.Value == "admin"
+               || User.FindFirst("UserType")?.Value == "MainAdminUser";
+
+        private bool IsSelfOrAdmin(int userId)
+        {
+            if (IsMainAdmin()) return true;
+            var claim = User.FindFirst("UserId") ?? User.FindFirst(ClaimTypes.NameIdentifier);
+            return claim != null && int.TryParse(claim.Value, out int id) && id == userId;
+        }
+
         [HttpGet]
         public async Task<IActionResult> GetMyPreferences()
         {
@@ -58,6 +70,9 @@ namespace MyApi.Modules.Preferences.Controllers
         {
             try
             {
+                if (!IsSelfOrAdmin(userId))
+                    return Forbid();
+
                 var preferences = await _preferenceService.GetByUserIdAsync(userId);
                 
                 if (preferences == null)
@@ -97,6 +112,9 @@ namespace MyApi.Modules.Preferences.Controllers
         {
             try
             {
+                if (!IsSelfOrAdmin(userId))
+                    return Forbid();
+
                 var preferences = await _preferenceService.CreateAsync(userId, dto);
                 return Ok(new { success = true, message = "Preferences created successfully", data = preferences });
             }
@@ -136,6 +154,9 @@ namespace MyApi.Modules.Preferences.Controllers
         {
             try
             {
+                if (!IsSelfOrAdmin(userId))
+                    return Forbid();
+
                 var preferences = await _preferenceService.UpdateAsync(userId, dto);
                 
                 if (preferences == null)

@@ -7,8 +7,13 @@ using System.Security.Claims;
 
 namespace MyApi.Modules.Lookups.Controllers
 {
-[ApiController]
-    [Route("api/[controller]")]
+    [ApiController]
+    // NOTE: routed under api/lookups/preferences (not api/[controller]) so it does not
+    // collide with MyApi.Modules.Preferences.Controllers.PreferencesController, which also
+    // resolves to api/Preferences. Two controllers on the same template throw
+    // AmbiguousMatchException whenever api/Preferences/{userId} is hit.
+    [Route("api/lookups/preferences")]
+    [Authorize]
     public class PreferencesController : ControllerBase
     {
         private readonly IPreferencesService _preferencesService;
@@ -20,6 +25,18 @@ namespace MyApi.Modules.Lookups.Controllers
             _logger = logger;
         }
 
+        // A user may only read/write their own preferences; main admins may act on anyone's.
+        private bool IsMainAdmin()
+            => User.FindFirst("login_type")?.Value == "admin"
+               || User.FindFirst("UserType")?.Value == "MainAdminUser";
+
+        private bool IsSelfOrAdmin(string userId)
+        {
+            if (IsMainAdmin()) return true;
+            var claim = User.FindFirst("UserId") ?? User.FindFirst(ClaimTypes.NameIdentifier);
+            return claim != null && claim.Value == userId;
+        }
+
         [HttpGet("{userId}")]
         public async Task<IActionResult> GetUserPreferences(string userId)
         {
@@ -28,6 +45,11 @@ namespace MyApi.Modules.Lookups.Controllers
                 if (string.IsNullOrEmpty(userId))
                 {
                     return BadRequest("User ID is required");
+                }
+
+                if (!IsSelfOrAdmin(userId))
+                {
+                    return Forbid();
                 }
 
                 var preferences = await _preferencesService.GetUserPreferencesAsync(userId);
@@ -63,6 +85,11 @@ namespace MyApi.Modules.Lookups.Controllers
                 if (string.IsNullOrEmpty(userId))
                 {
                     return BadRequest("User ID is required");
+                }
+
+                if (!IsSelfOrAdmin(userId))
+                {
+                    return Forbid();
                 }
 
                 var preferences = await _preferencesService.CreateUserPreferencesAsync(userId, request);
@@ -103,6 +130,11 @@ namespace MyApi.Modules.Lookups.Controllers
                     return BadRequest("User ID is required");
                 }
 
+                if (!IsSelfOrAdmin(userId))
+                {
+                    return Forbid();
+                }
+
                 var preferences = await _preferencesService.UpdateUserPreferencesAsync(userId, request);
                 
                 if (preferences == null)
@@ -136,6 +168,11 @@ namespace MyApi.Modules.Lookups.Controllers
                 if (string.IsNullOrEmpty(userId))
                 {
                     return BadRequest("User ID is required");
+                }
+
+                if (!IsSelfOrAdmin(userId))
+                {
+                    return Forbid();
                 }
 
                 var success = await _preferencesService.DeleteUserPreferencesAsync(userId);

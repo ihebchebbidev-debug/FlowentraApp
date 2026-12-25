@@ -61,7 +61,11 @@ namespace MyApi.Infrastructure
             // Admin / ops
             { "Hr", "hr" },
             { "ExternalEndpoints", "external_endpoints" },
-            { "AppSettings", "settings" },
+            // NOTE: AppSettings is deliberately NOT mapped. Its write already carries a
+            // stricter inline admin guard (login_type=admin), and its GET is read by
+            // regular users in core flows (e.g. the JobConversionMode key on the dispatch
+            // / service-order / convert screens), so enforcing settings:read here would
+            // break those workflows for restricted or newly-created roles.
         };
 
         public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
