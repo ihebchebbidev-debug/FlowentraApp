@@ -318,6 +318,9 @@ namespace MyApi.Modules.Offers.Services
                     createdBy: userId);
             }
 
+            // Roll header totals up from the inserted items (GrandTotal etc.).
+            await RecomputeOfferTotalsAsync(offer.Id);
+
             var createdOffer = await GetOfferByIdAsync(offer.Id);
             return createdOffer!;
         }
@@ -441,6 +444,11 @@ namespace MyApi.Modules.Offers.Services
                     _logger.LogError(ex, "Failed to trigger workflow for offer {OfferId} status change", id);
                 }
             }
+
+            // Roll the offer's header totals up from its items so a discount/tax/stamp
+            // edit (or any header change) is reflected in GrandTotal before we mirror
+            // the offer onto a linked sale below.
+            await RecomputeOfferTotalsAsync(offer.Id);
 
             // ── Sync changes to linked Sale if offer was converted ──
             if (!string.IsNullOrEmpty(offer.ConvertedToSaleId) && int.TryParse(offer.ConvertedToSaleId, out int linkedSaleId))
@@ -710,6 +718,10 @@ namespace MyApi.Modules.Offers.Services
                 _context.OfferItems.AddRange(renewedItems);
                 await _context.SaveChangesAsync();
             }
+
+            // The copied items were inserted without a LineTotal; roll the header up
+            // from them (RecomputeOfferTotalsAsync self-heals each line total).
+            await RecomputeOfferTotalsAsync(renewedOffer.Id);
 
             var result = await GetOfferByIdAsync(renewedOffer.Id);
             return result!;
@@ -1109,7 +1121,9 @@ namespace MyApi.Modules.Offers.Services
             var activeOffers = offers.Count(o => o.Status == "draft" || o.Status == "sent");
             var acceptedOffers = offers.Count(o => o.Status == "accepted");
             var declinedOffers = offers.Count(o => o.Status == "declined" || o.Status == "cancelled");
-            var totalValue = offers.Sum(o => o.TotalAmount);
+            // Use the all-in GrandTotal where it has been rolled up; fall back to
+            // TotalAmount for legacy/item-less offers whose GrandTotal is still 0.
+            var totalValue = offers.Sum(o => o.GrandTotal > 0 ? o.GrandTotal : o.TotalAmount);
             var averageValue = totalOffers > 0 ? totalValue / totalOffers : 0;
             var conversionRate = totalOffers > 0 ? (decimal)acceptedOffers / totalOffers * 100 : 0;
 
@@ -1249,6 +1263,9 @@ namespace MyApi.Modules.Offers.Services
                 }
             }
 
+            // Header totals must follow the new line.
+            await RecomputeOfferTotalsAsync(offerId);
+
             var addedItem = await _context.OfferItems.FindAsync(item.Id);
 
             // Activity log — item added to offer
@@ -1319,6 +1336,9 @@ namespace MyApi.Modules.Offers.Services
                 });
             }
 
+            // Header totals must follow the edited line.
+            await RecomputeOfferTotalsAsync(offerId);
+
             var updatedItem = await _context.OfferItems.FindAsync(itemId);
             return MapItemToDto(updatedItem!);
         }
@@ -1336,6 +1356,10 @@ namespace MyApi.Modules.Offers.Services
 
             _context.OfferItems.Remove(item);
             await _context.SaveChangesAsync();
+
+            // Header totals must follow the removed line (left untouched once the
+            // offer becomes item-less — see RecomputeOfferTotalsAsync).
+            await RecomputeOfferTotalsAsync(offerId);
 
             if (_activityLogger != null)
             {
@@ -1497,6 +1521,66 @@ namespace MyApi.Modules.Offers.Services
                 InstallationName = item.InstallationName,
                 DisplayOrder = item.DisplayOrder
             };
+        }
+
+        /// <summary>
+        /// Rolls an offer's header money up from its line items: recomputes each
+        /// LineTotal, then sets TotalAmount (subtotal), DiscountAmount, TaxAmount and
+        /// GrandTotal, mirroring <see cref="MyApi.Modules.Sales.Services.SaleTotalsCalculator"/>
+        /// so offers and sales agree.
+        ///
+        /// Runs only when the offer has line items. Server-side creators (deal
+        /// conversion, bulk import, renew, workflow) previously left these header
+        /// fields at 0, so such offers displayed a zero total and fed zero into the
+        /// pipeline stats, and an item-based offer's GrandTotal was never authoritative.
+        ///
+        /// Item-less offers are intentionally left untouched: their stored TotalAmount
+        /// is a manually entered figure whose meaning (subtotal vs. all-in) is not
+        /// knowable here, so re-grossing it up would corrupt it.
+        /// </summary>
+        private async Task RecomputeOfferTotalsAsync(int offerId)
+        {
+            var offer = await _context.Offers.FirstOrDefaultAsync(o => o.Id == offerId);
+            if (offer == null) return;
+
+            var items = await _context.OfferItems.Where(oi => oi.OfferId == offerId).ToListAsync();
+            if (items.Count == 0) return;
+
+            // Recompute each line total from its own fields so copied/imported items
+            // (which may have been inserted with LineTotal = 0) self-heal.
+            foreach (var it in items)
+            {
+                var gross = it.Quantity * it.UnitPrice;
+                var disc = string.Equals(it.DiscountType, "fixed", StringComparison.OrdinalIgnoreCase)
+                    ? (it.Discount ?? 0m)
+                    : gross * (it.Discount ?? 0m) / 100m;
+                it.LineTotal = Math.Max(0m, Round2(gross - disc));
+            }
+
+            var subtotal = Round2(items.Sum(i => i.LineTotal));
+
+            var d = offer.Discount ?? 0m;
+            decimal discountAmount = d > 0m
+                ? (string.Equals(offer.DiscountType, "percentage", StringComparison.OrdinalIgnoreCase) ? subtotal * (d / 100m) : d)
+                : 0m;
+            discountAmount = Round2(Math.Min(discountAmount, subtotal));
+
+            var afterDiscount = Round2(subtotal - discountAmount);
+
+            var t = offer.Taxes ?? 0m;
+            decimal taxAmount = t > 0m
+                ? (string.Equals(offer.TaxType, "percentage", StringComparison.OrdinalIgnoreCase) ? afterDiscount * (t / 100m) : t)
+                : 0m;
+            taxAmount = Round2(taxAmount);
+
+            var stamp = Round2(offer.FiscalStamp ?? 0m);
+
+            offer.TotalAmount = subtotal;
+            offer.DiscountAmount = discountAmount;
+            offer.TaxAmount = taxAmount;
+            offer.GrandTotal = Round2(afterDiscount + taxAmount + stamp);
+
+            await _context.SaveChangesAsync();
         }
 
         private async Task<string> GenerateOfferNumberAsync()
@@ -1742,6 +1826,14 @@ namespace MyApi.Modules.Offers.Services
                         {
                             await _context.OfferItems.AddRangeAsync(allItems);
                             await _context.SaveChangesAsync();
+                        }
+
+                        // Imported offers were inserted with TotalAmount = 0 and items
+                        // without LineTotals; roll each one's header up so the persisted
+                        // offer carries real totals instead of zero.
+                        foreach (var offer in newOffers)
+                        {
+                            await RecomputeOfferTotalsAsync(offer.Id);
                         }
 
                         result.SuccessCount += newOffers.Count;
