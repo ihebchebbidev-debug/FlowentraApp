@@ -1,12 +1,20 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MyApi.Infrastructure;
 using MyApi.Modules.Shared.DTOs;
 using MyApi.Modules.Shared.Services;
 using System.Text;
 
 namespace MyApi.Modules.Shared.Controllers
 {
+    // Reads expose the platform activity/audit trail and must require audit_logs:read
+    // (the front-end already gates the page behind that permission). Previously the whole
+    // controller was anonymous, so anyone could read, export or delete logs across tenants.
+    // Writing a log entry stays open to any authenticated user because the app records
+    // every user's actions/errors regardless of their own audit_logs grant.
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class SystemLogsController : ControllerBase
     {
         private readonly ISystemLogService _systemLogService;
@@ -22,6 +30,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// Get all system logs with optional filtering and pagination
         /// </summary>
         [HttpGet]
+        [RequirePermission("audit_logs", "read")]
         public async Task<ActionResult<SystemLogListResponseDto>> GetLogs(
             [FromQuery] string? searchTerm = null,
             [FromQuery] string? level = null,
@@ -62,6 +71,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// Get a specific log entry by ID
         /// </summary>
         [HttpGet("{id}")]
+        [RequirePermission("audit_logs", "read")]
         public async Task<ActionResult<SystemLogDto>> GetLogById(int id)
         {
             try
@@ -110,6 +120,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// Get log statistics
         /// </summary>
         [HttpGet("statistics")]
+        [RequirePermission("audit_logs", "read")]
         public async Task<ActionResult<SystemLogStatisticsDto>> GetStatistics()
         {
             try
@@ -128,6 +139,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// Get list of available modules for filtering
         /// </summary>
         [HttpGet("modules")]
+        [RequirePermission("audit_logs", "read")]
         public async Task<ActionResult<List<string>>> GetModules()
         {
             try
@@ -146,6 +158,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// Delete logs older than specified days (default 7 days). Use daysOld=0 to delete ALL logs.
         /// </summary>
         [HttpDelete("cleanup")]
+        [RequirePermission("audit_logs", "delete")]
         public async Task<ActionResult<CleanupResultDto>> CleanupOldLogs([FromQuery] int daysOld = 7)
         {
             try
@@ -177,6 +190,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// Export logs to CSV
         /// </summary>
         [HttpGet("export")]
+        [RequirePermission("audit_logs", "read")]
         public async Task<IActionResult> ExportLogs(
             [FromQuery] string? searchTerm = null,
             [FromQuery] string? level = null,

@@ -1,10 +1,15 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MyApi.Infrastructure;
 using MyApi.Modules.Shared.Services;
 
 namespace MyApi.Modules.Shared.Controllers
 {
+    // Raw in-memory backend logs can contain stack traces, SQL and secrets, so reading or
+    // clearing them requires audit_logs (main admins bypass). It used to be fully anonymous.
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class LogsController : ControllerBase
     {
         private readonly IInMemoryLogStore _logStore;
@@ -22,6 +27,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// <param name="count">Number of logs to return (default: 100, max: 500)</param>
         /// <param name="level">Filter by log level (Information, Warning, Error)</param>
         [HttpGet]
+        [RequirePermission("audit_logs", "read")]
         public ActionResult<object> GetLogs([FromQuery] int count = 100, [FromQuery] string? level = null)
         {
             _logger.LogInformation("Fetching {Count} logs with level filter: {Level}", count, level ?? "all");
@@ -40,6 +46,7 @@ namespace MyApi.Modules.Shared.Controllers
         /// Clear all stored logs
         /// </summary>
         [HttpDelete]
+        [RequirePermission("audit_logs", "delete")]
         public ActionResult ClearLogs()
         {
             _logger.LogInformation("Clearing all in-memory logs");
