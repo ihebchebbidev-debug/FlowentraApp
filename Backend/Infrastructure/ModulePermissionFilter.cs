@@ -20,7 +20,7 @@ namespace MyApi.Infrastructure
     /// Design notes:
     ///  • MainAdminUser (tenant owner) bypasses — same rule as RequirePermissionAttribute.
     ///  • Controllers NOT in <see cref="ControllerModuleMap"/> are untouched (auth, me,
-    ///    sync, lookups, uploads, numbering, health, dashboards, workflow, etc. have no
+    ///    sync, lookups, uploads, numbering, health, dashboards, etc. have no
     ///    permission module and must stay reachable).
     ///  • An endpoint that already declares [RequirePermission] or [AllowAnonymous] is
     ///    left to that attribute — this filter never double-enforces or blocks a public
@@ -71,6 +71,15 @@ namespace MyApi.Infrastructure
             { "TaskChecklists", "projects" },
             { "TaskComments", "projects" },
             { "TaskTimeEntries", "projects" },
+            // Workflow automation (the whole engine is one permission module). Webhook ingest
+            // (WorkflowWebhooks) is intentionally excluded — it is [AllowAnonymous] and
+            // authenticates per-trigger by token, so this filter skips it anyway. Verb→action
+            // is coarse (a POST such as activate/promote/trigger-manual/reconcile maps to
+            // create); fine-grained control can be layered with an explicit [RequirePermission].
+            { "WorkflowDefinitions", "workflow_automation" },
+            { "WorkflowExecutions", "workflow_automation" },
+            { "WorkflowApprovals", "workflow_automation" },
+            { "WorkflowReconciliation", "workflow_automation" },
             // Admin / ops
             { "Hr", "hr" },
             { "ExternalEndpoints", "external_endpoints" },

@@ -99,7 +99,7 @@ export function DashboardContent() {
           </PermissionRoute>
         } />
         <Route path="workflow/*" element={
-          <PermissionRoute module="settings" action="read">
+          <PermissionRoute module="workflow_automation" action="read">
             <Suspense fallback={<PageSkeleton />}>
               <WorkflowModule />
             </Suspense>

@@ -1455,6 +1455,7 @@ CREATE INDEX IF NOT EXISTS ""IX_OutboundEmailLogs_Tenant_Created""
             var moduleBaselines = new Dictionary<string, string>
             {
                 { "projects", "rbac-baseline-projects-v1" },
+                { "workflow_automation", "rbac-baseline-workflow-v1" },
             };
 
             foreach (var mb in moduleBaselines)

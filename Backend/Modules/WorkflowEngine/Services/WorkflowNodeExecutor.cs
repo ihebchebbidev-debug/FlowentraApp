@@ -11,8 +11,10 @@ using MailKit.Net.Smtp;
 using MimeKit;
 using Microsoft.Extensions.Configuration;
 using System.Data;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
@@ -421,6 +423,26 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 };
             }
 
+            // IDEMPOTENCY: if this execution already created a deal (stored in the execution
+            // context and re-hydrated on retry/delay-resume), do not create a duplicate.
+            if (context.Variables.TryGetValue("created_deal_id", out var existingDeal)
+                && existingDeal != null
+                && int.TryParse(existingDeal.ToString(), out var existingDealId) && existingDealId > 0)
+            {
+                _logger.LogInformation("[WORKFLOW] create-deal: deal {DealId} already created in this execution — skipping duplicate.", existingDealId);
+                return new NodeExecutionResult
+                {
+                    Success = true, Status = "completed",
+                    CreatedEntityId = existingDealId, CreatedEntityType = "deal",
+                    Output = new Dictionary<string, object?>
+                    {
+                        ["action"] = "create_deal",
+                        ["dealId"] = existingDealId,
+                        ["idempotentSkip"] = true
+                    }
+                };
+            }
+
             var title = ResolveVariables(GetNodeDataString(node, "title") ?? GetNodeDataString(node, "dealTitle") ?? "", context).Trim();
             if (string.IsNullOrWhiteSpace(title))
             {
@@ -593,14 +615,20 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 node.Id, node.Label, node.Type);
             
             // Try explicit entityType from node data first, then infer from node.Type, then fall back to trigger context
-            var entityType = GetNodeDataString(node, "entityType") 
-                          ?? InferEntityTypeFromNodeType(node.Type) 
+            var entityTypeRaw = GetNodeDataString(node, "entityType")
+                          ?? InferEntityTypeFromNodeType(node.Type)
                           ?? context.TriggerEntityType;
-            // Check multiple locations for newStatus (top-level and nested in config)
-            var newStatus = GetNodeDataString(node, "newStatus") 
+            var entityType = string.IsNullOrEmpty(entityTypeRaw) ? entityTypeRaw : ResolveVariables(entityTypeRaw, context).Trim();
+            // Check multiple locations for newStatus (top-level and nested in config).
+            // BUG FIX: run the value through ResolveVariables (as update-deal-status already
+            // does) so a configured "{{trigger.newStatus}}" / "${...}" is substituted instead
+            // of being written to the entity's Status column as a literal placeholder string,
+            // which would break every downstream status filter and stat.
+            var newStatusRaw = GetNodeDataString(node, "newStatus")
                          ?? GetNodeDataString(node, "status")
                          ?? GetConfigString(node, "newStatus")
                          ?? GetConfigString(node, "status");
+            var newStatus = string.IsNullOrEmpty(newStatusRaw) ? newStatusRaw : ResolveVariables(newStatusRaw, context).Trim();
 
             _logger.LogInformation(
                 "[WORKFLOW-UPDATE-STATUS] Parsed: EntityType='{EntityType}', NewStatus='{NewStatus}', TriggerContext={TriggerType}#{TriggerId}",
@@ -739,14 +767,17 @@ namespace MyApi.Modules.WorkflowEngine.Services
             if (string.IsNullOrEmpty(field))
             {
                 _logger.LogWarning(
-                    "[WORKFLOW-CONDITION] No field specified for condition node {NodeId}. Defaulting to TRUE branch.",
+                    "[WORKFLOW-CONDITION] No field specified for condition node {NodeId}. Fail-closed: taking the NO/FALSE branch.",
                     node.Id);
+                // FAIL-CLOSED: a broken/empty condition must NOT auto-take the positive path
+                // (which could auto-approve or auto-progress an entity). Route to the negative
+                // branch instead, mirroring a 'false' result.
                 return new NodeExecutionResult
                 {
                     Success = true,
                     Status = "completed",
-                    SelectedBranch = "true", // Default to true branch if no condition
-                    Output = new Dictionary<string, object?> { ["conditionResult"] = true }
+                    SelectedBranch = "no",
+                    Output = new Dictionary<string, object?> { ["conditionResult"] = false, ["selectedBranch"] = "no" }
                 };
             }
 
@@ -1410,6 +1441,70 @@ namespace MyApi.Modules.WorkflowEngine.Services
 
         #region Integration Nodes
 
+        // ─── SSRF protection for outbound HTTP/webhook nodes ─────────────────────
+        // Workflow editing is not restricted to platform operators, so a node's URL is
+        // effectively attacker-influenced. Without this, a workflow could POST to cloud
+        // metadata (169.254.169.254), localhost or internal services and exfiltrate the
+        // response/secrets. We require http/https and block any URL that resolves to a
+        // private, loopback or link-local address (checked against EVERY resolved address
+        // to defeat DNS-rebinding).
+        private static async Task<string?> ValidateOutboundUrlAsync(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return "URL is empty.";
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                return "URL is not a valid absolute URL.";
+            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+                return $"URL scheme '{uri.Scheme}' is not allowed (only http/https).";
+
+            IPAddress[] addresses;
+            if (IPAddress.TryParse(uri.Host, out var literal))
+            {
+                addresses = new[] { literal };
+            }
+            else
+            {
+                try { addresses = await Dns.GetHostAddressesAsync(uri.Host); }
+                catch { return $"Could not resolve host '{uri.Host}'."; }
+                if (addresses.Length == 0) return $"Host '{uri.Host}' did not resolve to any address.";
+            }
+
+            foreach (var addr in addresses)
+            {
+                if (IsBlockedAddress(addr))
+                    return $"URL host resolves to a blocked internal address ({addr}). Only public endpoints are allowed.";
+            }
+            return null; // allowed
+        }
+
+        private static bool IsBlockedAddress(IPAddress address)
+        {
+            var addr = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+            if (IPAddress.IsLoopback(addr)) return true;
+
+            if (addr.AddressFamily == AddressFamily.InterNetwork)
+            {
+                var b = addr.GetAddressBytes();
+                if (b[0] == 0) return true;                               // 0.0.0.0/8
+                if (b[0] == 10) return true;                              // 10.0.0.0/8
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true; // 100.64.0.0/10 (CGNAT)
+                if (b[0] == 169 && b[1] == 254) return true;              // 169.254.0.0/16 (link-local + metadata)
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true; // 172.16.0.0/12
+                if (b[0] == 192 && b[1] == 168) return true;              // 192.168.0.0/16
+                return false;
+            }
+
+            if (addr.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (addr.IsIPv6LinkLocal || addr.IsIPv6SiteLocal || addr.IsIPv6UniqueLocal) return true;
+                if (IPAddress.IPv6Any.Equals(addr)) return true;
+                return false;
+            }
+
+            return true; // unknown address family → block
+        }
+
         private async Task<NodeExecutionResult> ExecuteApiCallAsync(WorkflowNode node, WorkflowExecutionContext context)
         {
             var url = GetNodeDataString(node, "url");
@@ -1449,6 +1544,14 @@ namespace MyApi.Modules.WorkflowEngine.Services
                     .Select(parts => $"{Uri.EscapeDataString(parts[0].Trim())}={Uri.EscapeDataString(parts[1].Trim())}");
                 var separator = url.Contains('?') ? "&" : "?";
                 url = url + separator + string.Join("&", paramPairs);
+            }
+
+            // SSRF guard: reject private/loopback/link-local targets before any request.
+            var urlError = await ValidateOutboundUrlAsync(url);
+            if (urlError != null)
+            {
+                _logger.LogWarning("[WORKFLOW-HTTP] Blocked outbound URL '{Url}': {Err}", url, urlError);
+                return new NodeExecutionResult { Success = false, Status = "failed", Error = $"HTTP request blocked: {urlError}" };
             }
 
             var attempt = 0;
@@ -1614,6 +1717,14 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 return new NodeExecutionResult { Success = false, Status = "failed", Error = "webhook: 'url' is required" };
             }
 
+            // SSRF guard: reject private/loopback/link-local targets before any request.
+            var webhookUrlError = await ValidateOutboundUrlAsync(url);
+            if (webhookUrlError != null)
+            {
+                _logger.LogWarning("[WORKFLOW-WEBHOOK] Blocked outbound URL '{Url}': {Err}", url, webhookUrlError);
+                return new NodeExecutionResult { Success = false, Status = "failed", Error = $"webhook blocked: {webhookUrlError}" };
+            }
+
             string body;
             if (!string.IsNullOrEmpty(bodyRaw))
             {
@@ -1621,15 +1732,17 @@ namespace MyApi.Modules.WorkflowEngine.Services
             }
             else
             {
-                // Default payload: full execution context envelope
+                // Default payload: a minimal identifying envelope.
+                // SECURITY: do NOT auto-dump context.Variables here — they can hold secrets,
+                // tokens or other sensitive values set by earlier nodes, and this body is
+                // POSTed to an operator-configured (and therefore potentially external) URL.
+                // Workflows that need extra fields must set an explicit body template.
                 body = JsonSerializer.Serialize(new
                 {
                     workflowId = context.WorkflowId,
                     executionId = context.ExecutionId,
                     entityType = context.TriggerEntityType,
                     entityId = context.TriggerEntityId,
-                    userId = context.UserId,
-                    variables = context.Variables,
                     triggeredAt = DateTime.UtcNow
                 });
             }
@@ -1687,6 +1800,53 @@ namespace MyApi.Modules.WorkflowEngine.Services
             var message = GetNodeDataString(node, "message");
             var approverRole = GetNodeDataString(node, "approverRole") ?? "manager";
             var timeoutHours = GetNodeDataInt(node, "timeoutHours") ?? 24;
+
+            // IDEMPOTENCY: never create a second approval for the same (execution, node).
+            // A retry/re-run of a paused node would otherwise put a duplicate pending request
+            // in approvers' queues (or re-ask for a decision that was already made).
+            var existingApproval = await _db.WorkflowApprovals
+                .Where(a => a.ExecutionId == executionId && a.NodeId == node.Id)
+                .OrderByDescending(a => a.Id)
+                .FirstOrDefaultAsync();
+            if (existingApproval != null)
+            {
+                if (existingApproval.Status == "pending")
+                {
+                    // Still awaiting a human — keep waiting on the same request.
+                    return new NodeExecutionResult
+                    {
+                        Success = true,
+                        Status = "waiting_approval",
+                        ShouldStop = true,
+                        Output = new Dictionary<string, object?>
+                        {
+                            ["action"] = "approval",
+                            ["approvalId"] = existingApproval.Id,
+                            ["title"] = existingApproval.Title,
+                            ["approverRole"] = existingApproval.ApproverRole,
+                            ["expiresAt"] = existingApproval.ExpiresAt,
+                            ["idempotentSkip"] = true
+                        }
+                    };
+                }
+                // Already decided: continue down the matching branch instead of re-asking.
+                var decidedBranch = existingApproval.Status == "approved" ? "approved" : "rejected";
+                context.Variables["_approval_branch"] = decidedBranch;
+                context.Variables["approval_result"] = existingApproval.Status;
+                return new NodeExecutionResult
+                {
+                    Success = true,
+                    Status = "completed",
+                    SelectedBranch = decidedBranch,
+                    Output = new Dictionary<string, object?>
+                    {
+                        ["action"] = "approval",
+                        ["approvalId"] = existingApproval.Id,
+                        ["approvalResult"] = existingApproval.Status,
+                        ["idempotentSkip"] = true
+                    }
+                };
+            }
 
             // Create approval request
             var approval = new WorkflowApproval
@@ -1883,6 +2043,26 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 };
             }
 
+            // IDEMPOTENCY: if this node already spawned a child execution in this run
+            // (persisted in the execution context and re-hydrated on retry/delay-resume),
+            // do not spawn another one.
+            var subKey = $"_subexecution_{node.Id}";
+            if (context.Variables.TryGetValue(subKey, out var prevSub) && prevSub != null
+                && int.TryParse(prevSub.ToString(), out var prevSubId) && prevSubId > 0)
+            {
+                _logger.LogInformation("[WORKFLOW-SUB] Subworkflow node {NodeId} already spawned execution {ChildExecId} — skipping duplicate.", node.Id, prevSubId);
+                return new NodeExecutionResult
+                {
+                    Success = true, Status = "completed",
+                    Output = new Dictionary<string, object?>
+                    {
+                        ["action"] = "subworkflow",
+                        ["childExecutionId"] = prevSubId,
+                        ["idempotentSkip"] = true
+                    }
+                };
+            }
+
             // Build child variables: pass current variables + optional explicit mapping
             var childVariables = new Dictionary<string, object?>(context.Variables)
             {
@@ -1928,6 +2108,9 @@ namespace MyApi.Modules.WorkflowEngine.Services
             };
             _db.WorkflowExecutions.Add(childExecution);
             await _db.SaveChangesAsync();
+
+            // Record the spawned child so a retry/resume of this node does not spawn another.
+            context.Variables[subKey] = childExecution.Id;
 
             _logger.LogInformation(
                 "[WORKFLOW-SUB] Starting subworkflow {SubWorkflowId} (execution {ChildExecId}) from parent {ParentExecId}",
@@ -2726,13 +2909,15 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 return $"{{{{{expr}}}}}"; // leave unresolved
             }
 
-            // {{expr}} — double-brace syntax (covers trigger.x, nodeId.key, plain varName)
+            // {{expr}} — double-brace syntax (covers trigger.x, nodeId.key, plain varName).
+            // The class includes '-' so references to node ids / variable names that contain
+            // hyphens (e.g. {{call-workflow.result}}) resolve instead of being left literal.
             input = System.Text.RegularExpressions.Regex.Replace(
-                input, @"\{\{([\w.]+)\}\}", m => Resolve(m.Groups[1].Value));
+                input, @"\{\{([\w.\-]+)\}\}", m => Resolve(m.Groups[1].Value));
 
             // ${expr} — dollar-brace syntax (frontend template strings)
             input = System.Text.RegularExpressions.Regex.Replace(
-                input, @"\$\{([\w.]+)\}", m => Resolve(m.Groups[1].Value));
+                input, @"\$\{([\w.\-]+)\}", m => Resolve(m.Groups[1].Value));
 
             return input;
         }
@@ -2900,8 +3085,10 @@ namespace MyApi.Modules.WorkflowEngine.Services
 
             return op.ToLower() switch
             {
-                "equals" or "==" or "eq" => actualStr == expectedStr,
-                "not_equals" or "!=" or "neq" => actualStr != expectedStr,
+                // Numeric/date-aware equality so 100 == "100.0" and ISO dates compare correctly,
+                // falling back to trimmed case-insensitive string compare.
+                "equals" or "==" or "eq" => ValuesEqual(actual, expected),
+                "not_equals" or "!=" or "neq" => !ValuesEqual(actual, expected),
                 "contains" => actualStr.Contains(expectedStr),
                 "not_contains" => !actualStr.Contains(expectedStr),
                 "starts_with" => actualStr.StartsWith(expectedStr),
@@ -2923,11 +3110,37 @@ namespace MyApi.Modules.WorkflowEngine.Services
 
         private int CompareNumbers(object? a, object? b)
         {
-            if (double.TryParse(a?.ToString(), out var numA) && double.TryParse(b?.ToString(), out var numB))
+            if (double.TryParse(a?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var numA)
+                && double.TryParse(b?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var numB))
             {
                 return numA.CompareTo(numB);
             }
+            // Date-aware ordering so greater_than/less_than work on dates, not just ISO-sorted strings.
+            if (DateTime.TryParse(a?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var dA)
+                && DateTime.TryParse(b?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var dB))
+            {
+                return dA.CompareTo(dB);
+            }
             return string.Compare(a?.ToString(), b?.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Equality that understands numbers and dates before falling back to a trimmed,
+        /// case-insensitive string compare. Keeps "100" == "100.0" and equivalent dates equal.
+        /// </summary>
+        private bool ValuesEqual(object? a, object? b)
+        {
+            if (double.TryParse(a?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var na)
+                && double.TryParse(b?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var nb))
+            {
+                return na == nb;
+            }
+            if (DateTime.TryParse(a?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var da)
+                && DateTime.TryParse(b?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var db))
+            {
+                return da == db;
+            }
+            return string.Equals(a?.ToString()?.Trim(), b?.ToString()?.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task<object?> GetOfferFieldAsync(int id, string field)
@@ -3253,14 +3466,18 @@ namespace MyApi.Modules.WorkflowEngine.Services
                     toEntityType, fromEntityType, fromEntityId);
             }
             
-            // Fallback: return fromEntityId but log a clear warning
-            // This will likely cause the update to fail gracefully (entity not found at that ID for the target type)
+            // BUG FIX: previously this fell back to returning fromEntityId. Entity ids are
+            // per-type sequences, so that id almost always matches an UNRELATED row of the
+            // target type (e.g. offer #5 → sale #5), and the caller would silently overwrite
+            // the wrong record's status. Return 0 instead: Update*StatusAsync does a
+            // FindAsync(0) → null → false, so the node fails cleanly rather than corrupting
+            // a coincidental entity.
             _logger.LogWarning(
                 "[WORKFLOW-RESOLVE] ⚠️ No relationship found from {FromEntity}#{FromId} → {ToEntity}. " +
-                "Falling back to fromEntityId={FromId} which may target the WRONG entity. " +
+                "Returning 0 so the update fails cleanly instead of targeting an unrelated {ToEntity}. " +
                 "Check workflow configuration and entity relationships.",
-                fromEntityType, fromEntityId, toEntityType, fromEntityId);
-            return fromEntityId;
+                fromEntityType, fromEntityId, toEntityType, toEntityType);
+            return 0;
         }
 
         private async Task<bool> UpdateOfferStatusAsync(int id, string newStatus, string? userId)
@@ -3640,15 +3857,21 @@ namespace MyApi.Modules.WorkflowEngine.Services
             systemPrompt = ResolveVariables(systemPrompt, context);
             userPrompt = ResolveVariables(userPrompt, context);
 
+            // SSRF guard: the custom LLM endpoint URL is operator-supplied like the webhook nodes.
+            var llmUrlError = await ValidateOutboundUrlAsync(apiUrl);
+            if (llmUrlError != null)
+            {
+                _logger.LogWarning("[WORKFLOW-LLM] Blocked custom LLM URL '{Url}': {Err}", apiUrl, llmUrlError);
+                return new NodeExecutionResult { Success = false, Status = "failed", Error = $"Custom LLM blocked: {llmUrlError}" };
+            }
+
             try
             {
-                using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-                
-                if (!string.IsNullOrEmpty(apiKey))
-                {
-                    httpClient.DefaultRequestHeaders.Authorization = 
-                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
-                }
+                // PERF: reuse the pooled HttpMessageHandler via IHttpClientFactory instead of
+                // newing up an HttpClient per call (socket/port exhaustion under load), matching
+                // every other HTTP node. Per-call auth + timeout go on the request, not a shared
+                // client's mutable DefaultRequestHeaders/Timeout.
+                var httpClient = _httpClientFactory.CreateClient("custom-llm");
 
                 var requestBody = new
                 {
@@ -3665,7 +3888,15 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 var json = JsonSerializer.Serialize(requestBody);
                 var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
 
-                var response = await httpClient.PostAsync(apiUrl, content);
+                using var req = new HttpRequestMessage(HttpMethod.Post, apiUrl) { Content = content };
+                if (!string.IsNullOrEmpty(apiKey))
+                {
+                    req.Headers.Authorization =
+                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+                }
+
+                using var llmCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(60));
+                var response = await httpClient.SendAsync(req, llmCts.Token);
                 var responseBody = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)

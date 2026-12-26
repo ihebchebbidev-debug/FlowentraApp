@@ -40,6 +40,7 @@ namespace MyApi.Modules.Roles.Services
             { "documents", new[] { "read" } },
             { "dynamic_forms", new[] { "create", "read", "update", "delete" } },
             { "projects", new[] { "create", "read", "update", "delete", "assign" } },
+            { "workflow_automation", new[] { "create", "read", "update", "delete", "execute" } },
             { "ai_assistant", new[] { "read" } },
             { "hr", new[] { "create", "read", "update", "delete" } },
             { "external_endpoints", new[] { "create", "read", "update", "delete" } },

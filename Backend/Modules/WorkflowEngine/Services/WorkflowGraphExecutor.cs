@@ -321,6 +321,14 @@ namespace MyApi.Modules.WorkflowEngine.Services
                                 // Each branch gets its own DI scope (and DbContext + executor)
                                 // because EF Core DbContext is not thread-safe.
                                 using var scope = _scopeFactory.CreateScope();
+                                // MULTI-TENANCY: a fresh DI scope has no HttpContext, so its
+                                // ApplicationDbContext defaults to tenant 0. Propagate the owning
+                                // execution's tenant so parallel-branch reads/writes stay scoped
+                                // to the right company instead of silently hitting tenant 0
+                                // (which would make update/create nodes miss the entity or stamp
+                                // new rows under the wrong tenant).
+                                var branchDb = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                                branchDb.SetTenantId(_db.GetTenantId());
                                 var branchExecutor = scope.ServiceProvider.GetRequiredService<IWorkflowGraphExecutor>();
                                 return new { StartId = startId, Result = await branchExecutor.ExecuteGraphAsync(workflowId, executionId, startId, branchCtx), Ctx = branchCtx };
                             }

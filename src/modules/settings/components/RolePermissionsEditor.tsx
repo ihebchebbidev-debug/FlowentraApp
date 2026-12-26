@@ -10,9 +10,9 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { 
-  Users, FileText, ShoppingCart, Wrench, Building2, 
-  Calendar, Truck, Settings, Shield, Save, RotateCcw, 
-  CheckCircle2, X, Package, FileArchive, Clock, DollarSign, Activity
+  Users, FileText, ShoppingCart, Wrench, Building2,
+  Calendar, Truck, Settings, Shield, Save, RotateCcw,
+  CheckCircle2, X, Package, FileArchive, Clock, DollarSign, Activity, Workflow
 } from "lucide-react";
 import { toast } from "sonner";
 import { Role } from "@/types/users";
@@ -69,6 +69,7 @@ const MODULE_ICONS: Record<PermissionModule, React.ReactNode> = {
   documents: <FileArchive className="h-4 w-4" />,
   dynamic_forms: <FileText className="h-4 w-4" />,
   projects: <Calendar className="h-4 w-4" />,
+  workflow_automation: <Workflow className="h-4 w-4" />,
   ai_assistant: <Activity className="h-4 w-4" />,
   hr: <Users className="h-4 w-4" />,
   purchases: <ShoppingCart className="h-4 w-4" />,

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.SignalR;
+using MyApi.Data;
 using MyApi.Modules.WorkflowEngine.DTOs;
 using MyApi.Modules.WorkflowEngine.Hubs;
 
@@ -7,19 +8,34 @@ namespace MyApi.Modules.WorkflowEngine.Services
     /// <summary>
     /// Implementation of workflow notification service using SignalR.
     /// Broadcasts workflow execution events to connected clients.
+    ///
+    /// MULTI-TENANCY: groups are prefixed with the executing DbContext's company tenant
+    /// ("t{tenantId}:...") so events never cross companies. WorkflowHub joins the matching
+    /// prefix per connection. The tenant comes from the same (scoped) DbContext that runs
+    /// the workflow, so request flows, the background poller and parallel branches each
+    /// broadcast under their own tenant.
     /// </summary>
     public class WorkflowNotificationService : IWorkflowNotificationService
     {
         private readonly IHubContext<WorkflowHub> _hubContext;
         private readonly ILogger<WorkflowNotificationService> _logger;
+        private readonly ApplicationDbContext _db;
 
         public WorkflowNotificationService(
             IHubContext<WorkflowHub> hubContext,
-            ILogger<WorkflowNotificationService> logger)
+            ILogger<WorkflowNotificationService> logger,
+            ApplicationDbContext db)
         {
             _hubContext = hubContext;
             _logger = logger;
+            _db = db;
         }
+
+        /// <summary>Tenant-scoped group for one workflow.</summary>
+        private string WorkflowGroup(int workflowId) => $"t{_db.GetTenantId()}:workflow-{workflowId}";
+
+        /// <summary>Tenant-scoped "all workflows" group.</summary>
+        private string AllGroup() => $"t{_db.GetTenantId()}:all-workflows";
 
         public async Task NotifyExecutionStartedAsync(
             int workflowId, 
@@ -42,9 +58,9 @@ namespace MyApi.Modules.WorkflowEngine.Services
 
                 // Broadcast to specific workflow group and all-workflows group
                 await Task.WhenAll(
-                    _hubContext.Clients.Group($"workflow-{workflowId}")
+                    _hubContext.Clients.Group(WorkflowGroup(workflowId))
                         .SendAsync("ExecutionStarted", dto),
-                    _hubContext.Clients.Group("all-workflows")
+                    _hubContext.Clients.Group(AllGroup())
                         .SendAsync("ExecutionStarted", dto)
                 );
 
@@ -76,9 +92,9 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 };
 
                 await Task.WhenAll(
-                    _hubContext.Clients.Group($"workflow-{workflowId}")
+                    _hubContext.Clients.Group(WorkflowGroup(workflowId))
                         .SendAsync("NodeExecuting", dto),
-                    _hubContext.Clients.Group("all-workflows")
+                    _hubContext.Clients.Group(AllGroup())
                         .SendAsync("NodeExecuting", dto)
                 );
 
@@ -115,9 +131,9 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 };
 
                 await Task.WhenAll(
-                    _hubContext.Clients.Group($"workflow-{workflowId}")
+                    _hubContext.Clients.Group(WorkflowGroup(workflowId))
                         .SendAsync("NodeCompleted", dto),
-                    _hubContext.Clients.Group("all-workflows")
+                    _hubContext.Clients.Group(AllGroup())
                         .SendAsync("NodeCompleted", dto)
                 );
 
@@ -150,9 +166,9 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 };
 
                 await Task.WhenAll(
-                    _hubContext.Clients.Group($"workflow-{workflowId}")
+                    _hubContext.Clients.Group(WorkflowGroup(workflowId))
                         .SendAsync("ExecutionCompleted", dto),
-                    _hubContext.Clients.Group("all-workflows")
+                    _hubContext.Clients.Group(AllGroup())
                         .SendAsync("ExecutionCompleted", dto)
                 );
 
@@ -183,9 +199,9 @@ namespace MyApi.Modules.WorkflowEngine.Services
                 };
 
                 await Task.WhenAll(
-                    _hubContext.Clients.Group($"workflow-{workflowId}")
+                    _hubContext.Clients.Group(WorkflowGroup(workflowId))
                         .SendAsync("ExecutionError", dto),
-                    _hubContext.Clients.Group("all-workflows")
+                    _hubContext.Clients.Group(AllGroup())
                         .SendAsync("ExecutionError", dto)
                 );
 

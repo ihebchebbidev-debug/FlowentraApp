@@ -65,6 +65,12 @@ namespace MyApi.Modules.WorkflowEngine.Controllers
 
             using var scope = _serviceProvider.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            // MULTI-TENANCY: this child scope gets a fresh DbContext defaulting to tenant 0.
+            // Propagate the caller's company (set by TenantMiddleware) so reconciliation reads/
+            // writes AND the tenant-scoped SignalR notifications stay within the right company.
+            // View-all (-1) has no single company to reconcile, so leave the default.
+            if (HttpContext.Items.TryGetValue("TenantId", out var tid) && tid is int callerTenant && callerTenant >= 0)
+                db.SetTenantId(callerTenant);
             var notificationService = scope.ServiceProvider.GetRequiredService<IWorkflowNotificationService>();
             var graphExecutor = scope.ServiceProvider.GetRequiredService<IWorkflowGraphExecutor>();
 

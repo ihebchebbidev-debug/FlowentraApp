@@ -21,6 +21,7 @@ export type PermissionModule =
   | 'documents'
   | 'dynamic_forms'
   | 'projects'
+  | 'workflow_automation'
   | 'ai_assistant'
   | 'hr'
   | 'purchases'
@@ -47,6 +48,7 @@ export type PermissionAction =
   | 'duplicate'
   | 'convert'
   | 'manage'
+  | 'execute'
   | 'configure'
   | 'view_all'
   | 'view_own'
@@ -259,6 +261,13 @@ export const PERMISSION_MODULES: {
     category: 'Productivity'
   },
   {
+    module: 'workflow_automation',
+    label: 'Workflow Automation',
+    description: 'Build and run automation workflows, triggers, approvals and executions',
+    actions: ['create', 'read', 'update', 'delete', 'execute'],
+    category: 'Productivity'
+  },
+  {
     module: 'ai_assistant',
     label: 'AI Assistant',
     description: 'Access the AI chat assistant for help and automation',
@@ -322,6 +331,7 @@ export const ACTION_LABELS: Record<PermissionAction, string> = {
   duplicate: 'Duplicate',
   convert: 'Convert',
   manage: 'Manage',
+  execute: 'Execute',
   configure: 'Configure',
   view_all: 'View All',
   view_own: 'View Own',

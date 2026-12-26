@@ -103,7 +103,12 @@ export function useWorkflowSignalR(options: UseWorkflowSignalROptions = {}): Use
       
       // Try connecting to the SignalR hub
       // The hub path should match your backend configuration (e.g., /hubs/workflow or /workflowHub)
-      const hubUrl = `${API_URL}/hubs/workflow`;
+      // Pass the active company so the hub scopes realtime groups to the right tenant.
+      // The server hard-pins regular users to their token's company and ignores this
+      // value for them; it is only honored for admins / company-switchers.
+      let activeCompanyId = '0';
+      try { activeCompanyId = localStorage.getItem('active_company_id') || '0'; } catch { /* ignore */ }
+      const hubUrl = `${API_URL}/hubs/workflow?companyTenantId=${encodeURIComponent(activeCompanyId)}`;
       console.log('[SignalR] Attempting to connect to:', hubUrl);
 
       const tenant = getCurrentTenant();
